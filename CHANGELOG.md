@@ -7,6 +7,13 @@ Each result has one of these labels:
 - **127.0.0.1**: a test on one PC only. It does not prove that the feature works on a LAN.
 - **internet**: a test on 2 computers on different networks, for example a home router and a phone hotspot.
 
+## Unreleased
+
+- **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
+  - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
+  - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.
+  - Verified (`127.0.0.1`): `node --test test/mobile-qr.test.mjs test/mobile-bridge.test.mjs` (`5` pass, `0` fail); `this PC`: `node tools/app-smoke-check.mjs` (`0` errors).
+
 ## 1.0.11 (2026-11-28): Phase 1 mobile browser client and UPnP/relay reconnect fixes
 
 Release 1.0.11 is the eleventh update of 1.0.0. A 1.0.0 through 1.0.10 app gets it with the signed update

@@ -269,15 +269,19 @@ function applyMask(size, modules, isFunc, maskId) {
     }
     const fmt = formatBits(maskId);
     for (let i = 0; i < 15; i++) {
-        const bit = (fmt >>> i) & 1;
-        if (i < 6) out[8][i] = bit;
-        else if (i < 8) out[8][i + 1] = bit;
-        else out[8][size - 15 + i] = bit;
+        // Place MSB-first (bit 14 down to bit 0) into both ISO/IEC 18004 format strips.
+        const bit = (fmt >>> (14 - i)) & 1;
 
-        if (i < 7) out[size - 1 - i][8] = bit;
+        // Copy 1: around top-left finder
+        if (i < 6) out[8][i] = bit;
+        else if (i === 6) out[8][7] = bit;
         else if (i === 7) out[8][8] = bit;
         else if (i === 8) out[7][8] = bit;
         else out[14 - i][8] = bit;
+
+        // Copy 2: bottom-left col 8 + top-right row 8
+        if (i < 7) out[size - 1 - i][8] = bit;
+        else out[8][size - 15 + i] = bit;
     }
     return out;
 }
