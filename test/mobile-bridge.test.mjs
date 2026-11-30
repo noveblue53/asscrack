@@ -510,3 +510,174 @@ test('mobile bridge: serves /ca.cer, PNG app icons, and /sw.js with Service-Work
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('mobile bridge: auth gates and serves /api/wordle, /api/wordle/guess, /api/wordle/share, /api/avatar/:hash, and SSE wordle/typing', { timeout: 5000 }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-wordle-'));
+    const validHash = 'a'.repeat(64);
+    const shortHash = '0123456789abcdef';
+    const png = fakePngBytes();
+    const guesses = [];
+    let shared = false;
+
+    const wordleView = () => ({
+        day: '2026-11-30',
+        puzzleNumber: 1990,
+        puzzleStatus: 'ready',
+        status: guesses.length ? 'won' : 'playing',
+        guesses: guesses.map(w => ({ word: w, marks: 'ggggg' })),
+        maxGuesses: 6,
+        shared,
+        shareText: guesses.length ? 'Wordle 2026-11-30 1/6\n🟩🟩🟩🟩🟩' : null,
+        stats: { current: 1, best: 1, played: 1, won: 1 },
+        groupStreak: { current: 1, best: 1 },
+        scoreboard: []
+    });
+
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        }),
+        getWordle: async () => wordleView(),
+        guessWordle: async word => {
+            guesses.push(word);
+            return wordleView();
+        },
+        shareWordle: async () => {
+            shared = true;
+            return wordleView();
+        },
+        getAvatar: async hash => (hash === validHash || hash === shortHash ? { bytes: png, mime: 'image/png' } : null)
+    });
+
+    try {
+        const started = await bridge.start();
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const base = `https://127.0.0.1:${started.port}`;
+
+        // Unauthenticated requests must be rejected with 401
+        assert.equal((await httpsReq(`${base}/api/wordle`, { ca: certPem })).status, 401);
+        assert.equal((await httpsReq(`${base}/api/wordle/guess`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ word: 'crane' })
+        })).status, 401);
+        assert.equal((await httpsReq(`${base}/api/wordle/share`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+        })).status, 401);
+        assert.equal((await httpsReq(`${base}/api/avatar/${validHash}`, { ca: certPem })).status, 401);
+
+        // Pair
+        const pairing = bridge.getPairingInfo();
+        const token = new URL(pairing.lanUrl).searchParams.get('t');
+        const pairRes = await httpsReq(`${base}/api/pair`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, label: 'Wordle Phone' })
+        });
+        assert.equal(pairRes.status, 200);
+        const cookie = pairRes.headers['set-cookie'][0].split(';')[0];
+
+        // Avatar hash validation (16-64 hex)
+        for (const bad of ['too-short', '0123456789abcde', 'g'.repeat(16), 'a'.repeat(65)]) {
+            const badRes = await httpsReq(`${base}/api/avatar/${bad}`, {
+                headers: { Cookie: cookie },
+                ca: certPem
+            });
+            assert.equal(badRes.status, 400, `Expected 400 for ${bad}`);
+        }
+        const missRes = await httpsReq(`${base}/api/avatar/${'b'.repeat(32)}`, {
+            headers: { Cookie: cookie },
+            ca: certPem
+        });
+        assert.equal(missRes.status, 404);
+
+        const avRes = await httpsReq(`${base}/api/avatar/${validHash}`, {
+            headers: { Cookie: cookie },
+            ca: certPem
+        });
+        assert.equal(avRes.status, 200);
+        assert.equal(avRes.headers['content-type'], 'image/png');
+        assert.deepEqual(avRes.body, png);
+
+        // Wordle routes
+        const getW = await httpsReq(`${base}/api/wordle`, {
+            headers: { Cookie: cookie },
+            ca: certPem
+        });
+        assert.equal(getW.status, 200);
+        assert.equal(JSON.parse(getW.body.toString('utf8')).status, 'playing');
+
+        const guessW = await httpsReq(`${base}/api/wordle/guess`, {
+            method: 'POST',
+            headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+            ca: certPem,
+            body: JSON.stringify({ word: 'crane' })
+        });
+        assert.equal(guessW.status, 200);
+        assert.deepEqual(guesses, ['crane']);
+        assert.equal(JSON.parse(guessW.body.toString('utf8')).status, 'won');
+
+        const shareW = await httpsReq(`${base}/api/wordle/share`, {
+            method: 'POST',
+            headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+            ca: certPem,
+            body: '{}'
+        });
+        assert.equal(shareW.status, 200);
+        assert.equal(JSON.parse(shareW.body.toString('utf8')).shared, true);
+
+        // SSE wordle and typing events
+        const sseEvents = [];
+        await new Promise((resolve, reject) => {
+            const req = https.request(`${base}/api/events`, {
+                headers: { Cookie: cookie },
+                ca: certPem
+            }, res => {
+                assert.equal(res.statusCode, 200);
+                let buf = '';
+                res.on('data', chunk => {
+                    buf += chunk.toString('utf8');
+                    let idx;
+                    while ((idx = buf.indexOf('\n\n')) !== -1) {
+                        const frame = buf.slice(0, idx);
+                        buf = buf.slice(idx + 2);
+                        const evMatch = /^event:\s*(.+)$/m.exec(frame);
+                        const dataMatch = /^data:\s*(.+)$/m.exec(frame);
+                        if (evMatch && dataMatch) {
+                            sseEvents.push({ event: evMatch[1], data: JSON.parse(dataMatch[1]) });
+                        }
+                        if (sseEvents.some(e => e.event === 'snapshot') && sseEvents.length === 1) {
+                            bridge.broadcast('typing', { peerId: 'p1', name: 'Alice', active: true });
+                            bridge.broadcast('wordle', wordleView());
+                        }
+                        if (sseEvents.some(e => e.event === 'typing') && sseEvents.some(e => e.event === 'wordle')) {
+                            req.destroy();
+                            resolve();
+                        }
+                    }
+                });
+            });
+            req.on('error', err => {
+                if (err.code !== 'ECONNRESET') reject(err);
+            });
+            req.end();
+        });
+
+        assert.ok(sseEvents.some(e => e.event === 'typing' && e.data.peerId === 'p1' && e.data.active === true));
+        assert.ok(sseEvents.some(e => e.event === 'wordle' && e.data.day === '2026-11-30'));
+    } finally {
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

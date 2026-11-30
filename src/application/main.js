@@ -381,10 +381,12 @@ const avatars = createAvatars({ dir: path.join(app.getPath('userData'), 'avatars
             avatarTimer = null;
             sendToWindow('asscrack:avatars', avatars.view());
             friendLinks.avatarsChanged();
+            mobileBridge?.broadcast('members', { members: mobileMembersSnapshot() });
             if (node) {
                 const wv = withWordleAvatars(node.wordleState());
                 sendToWindow('asscrack:wordle', wv);
                 wordlePopout?.view(wv);
+                mobileBridge?.broadcast('wordle', wv);
             }
         }, 100);
     } });
@@ -1392,7 +1394,12 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
-    onLive('wordle', data => { const wv = withWordleAvatars(data); sendToWindow('asscrack:wordle', wv); wordlePopout.view(wv); });
+    onLive('wordle', data => {
+        const wv = withWordleAvatars(data);
+        sendToWindow('asscrack:wordle', wv);
+        wordlePopout.view(wv);
+        mobileBridge?.broadcast('wordle', wv);
+    });
     // Room music: the view and the notices (titles: not in the event log), and the frames of the DJ (no decode here).
     onLive('music', data => { sendToWindow('asscrack:music', data); musicPopout.view(data); });
     onLive('music-notice', data => { sendToWindow('asscrack:music-notice', data); musicPopout.notice(data); });
@@ -2863,18 +2870,21 @@ function mobileMembersSnapshot() {
     const names = node.peerNames?.() ?? {};
     const peerPres = node.peerPresence?.() ?? {};
     const hostId = node.host?.()?.peerId ?? null;
+    const av = avatars.view();
     const out = [{
         peerId: node.peerId,
         name: roomUserName || 'You',
         isHost: node.isHost?.() === true,
-        presence: node.presence?.() ?? { state: 'available', note: '' }
+        presence: node.presence?.() ?? { state: 'available', note: '' },
+        avatarHash: av.self ?? null
     }];
     for (const peerId of node.peers?.() ?? []) {
         out.push({
             peerId,
             name: names[peerId] || peerId.slice(0, 8),
             isHost: hostId === peerId,
-            presence: peerPres[peerId] ?? { state: 'available', note: '' }
+            presence: peerPres[peerId] ?? { state: 'available', note: '' },
+            avatarHash: av.peers?.[peerId] ?? null
         });
     }
     return out;
@@ -3018,6 +3028,31 @@ function createAppMobileBridge() {
             await roomMedia.storePreview(result.descriptor, result.bytes);
             const bytes = roomMedia.previewBytes(descriptor);
             return bytes?.length ? { bytes, mime: 'image/png' } : null;
+        },
+        getWordle: async () => (node ? withWordleAvatars(await node.wordleSync()) : null),
+        guessWordle: word => {
+            if (!node) throw new Error('Not in a room');
+            return withWordleAvatars(node.wordleGuess(typeof word === 'string' ? word : ''));
+        },
+        shareWordle: () => {
+            if (!node) throw new Error('Not in a room');
+            const current = node.wordleState();
+            if (!current || current.status === 'playing' || !current.shareText) {
+                throw new Error("Finish today's puzzle first.");
+            }
+            if (current.shared) return withWordleAvatars(current);
+            const record = node.sendRecord(current.shareText, 'general');
+            const saved = archiveSend(record);
+            const av = avatars.view();
+            const msg = { ...saved, from: roomUserName || 'You', own: true, peerId: node.peerId, avatarHash: av.self ?? null };
+            sendToWindow('asscrack:mobile-message-sent', msg);
+            mobileBridge?.broadcast('message', msg);
+            return withWordleAvatars(node.wordleMarkShared());
+        },
+        getAvatar: async hash => {
+            const res = await avatars.serve(new Request(`https://local/avatar/${hash}`));
+            if (!res?.ok) return null;
+            return { bytes: Buffer.from(await res.arrayBuffer()), mime: 'image/png' };
         },
         onStateChanged: state => sendToWindow('asscrack:mobile-bridge-changed', state)
     });

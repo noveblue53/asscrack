@@ -164,10 +164,20 @@ function loadMobileApp({ fetchImpl, storage = {}, standalone = false } = {}) {
                 { id: 'rooms-close', tag: 'button' },
                 { id: 'rooms-list', tag: 'ul' },
                 { id: 'channels-section', hidden: true, children: [{ id: 'channels-list', tag: 'ul' }] },
+                { id: 'wordle-open-btn', tag: 'button', hidden: true },
                 { id: 'theme-open-btn', tag: 'button', children: [{ id: 'theme-current-label', tag: 'span' }] },
                 { id: 'install-open-btn', tag: 'button' },
                 { id: 'leave-room-btn', tag: 'button', hidden: true },
                 { id: 'logout-btn', tag: 'button' }
+            ] },
+            { id: 'wordle-modal', hidden: true, children: [
+                { id: 'wordle-close', tag: 'button' },
+                { id: 'wordle-meta' },
+                { id: 'wordle-status' },
+                { id: 'wordle-grid' },
+                { id: 'wordle-keyboard' },
+                { id: 'wordle-share-btn', tag: 'button', hidden: true },
+                { id: 'wordle-scoreboard', tag: 'ul' }
             ] },
             { id: 'members-drawer', hidden: true, children: [
                 { id: 'drawer-members-count', tag: 'span' },
@@ -684,5 +694,146 @@ test('mobile PWA: extracts pairing URL token, opens/closes install modal, wires 
         assert.equal(standaloneApp.el('pair-install-btn').hidden, true);
     } finally {
         standaloneApp.mocks.restore();
+    }
+});
+
+test('mobile PWA: renders avatars in members/chat, live typing indicator above composer, and Wordle modal', { timeout: 5000 }, async () => {
+    const aliceHash = 'a'.repeat(64);
+    const guessBodies = [];
+    let shareCalls = 0;
+    let wordleState = {
+        day: '2026-11-30',
+        puzzleNumber: 1990,
+        puzzleStatus: 'ready',
+        status: 'playing',
+        guesses: [],
+        maxGuesses: 6,
+        shared: false,
+        shareText: null,
+        stats: { current: 2, best: 4, played: 5, won: 4 },
+        groupStreak: { current: 2, best: 3 },
+        scoreboard: [
+            { playerId: 'p1', name: 'Alice', status: 'won', guesses: 3, streak: 2, avatarHash: aliceHash }
+        ]
+    };
+
+    const app = loadMobileApp({
+        standalone: true,
+        fetchImpl: async (url, opts) => {
+            if (url === '/api/session') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+            if (url === '/api/wordle') return { ok: true, status: 200, json: async () => wordleState };
+            if (url === '/api/wordle/guess') {
+                const body = JSON.parse(opts.body);
+                guessBodies.push(body);
+                wordleState = {
+                    ...wordleState,
+                    status: 'won',
+                    guesses: [{ word: body.word, marks: 'ggggg' }],
+                    shareText: 'Wordle 2026-11-30 1/6\n🟩🟩🟩🟩🟩'
+                };
+                return { ok: true, status: 200, json: async () => wordleState };
+            }
+            if (url === '/api/wordle/share') {
+                shareCalls += 1;
+                wordleState = { ...wordleState, shared: true };
+                return { ok: true, status: 200, json: async () => wordleState };
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+    });
+
+    try {
+        await flush();
+        const es = app.mocks.instances[0];
+        es.emit('snapshot', {
+            savedRooms: [{ roomId: 'r1', name: 'Lounge' }],
+            activeRoom: { roomId: 'r1', name: 'Lounge', topic: '' },
+            channels: [{ id: 'general', name: 'general' }],
+            activeChannelId: 'general',
+            messages: [
+                { id: 'm1', from: 'Alice', peerId: 'p1', text: 'hi', time: 1000, channelId: 'general', avatarHash: aliceHash },
+                { id: 'm2', from: 'Bob', peerId: 'p2', text: 'hey', time: 1001, channelId: 'general', avatarHash: 'invalid-hash' }
+            ],
+            members: [
+                { peerId: 'p1', name: 'Alice', isHost: true, avatarHash: aliceHash },
+                { peerId: 'p2', name: 'Bob', isHost: false, avatarHash: null }
+            ],
+            selfPeerId: 'self-1',
+            selfName: 'Me'
+        });
+
+        // Avatars in members list
+        const memberRows = app.el('members-list').children;
+        assert.equal(memberRows.length, 2);
+        const aliceAvatar = memberRows[0].children[0].children[0];
+        const aliceImg = aliceAvatar.children.find(c => c.tagName === 'IMG');
+        assert.ok(aliceImg, 'Alice member row must render an <img> avatar');
+        assert.equal(aliceImg.src, `/api/avatar/${aliceHash}`);
+        const bobAvatar = memberRows[1].children[0].children[0];
+        assert.equal(bobAvatar.children.some(c => c.tagName === 'IMG'), false, 'Bob without avatarHash must not render <img>');
+
+        // Avatars in chat messages
+        const msgItems = app.el('messages').children;
+        assert.equal(msgItems.length, 2);
+        const aliceFrom = msgItems[0].children[0];
+        const aliceMsgImg = aliceFrom.children.find(c => c.tagName === 'IMG');
+        assert.ok(aliceMsgImg, 'Alice message must render an <img> avatar');
+        assert.equal(aliceMsgImg.src, `/api/avatar/${aliceHash}`);
+        const bobFrom = msgItems[1].children[0];
+        assert.equal(bobFrom.children.some(c => c.tagName === 'IMG'), false, 'Invalid avatarHash must not render <img>');
+
+        // Live typing indicator above composer
+        assert.equal(app.el('typing-bar').hidden, true);
+        es.emit('typing', { peerId: 'p1', name: 'Alice', active: true });
+        assert.equal(app.el('typing-bar').hidden, false);
+        assert.equal(app.el('typing-bar').textContent, 'Alice is typing…');
+        es.emit('typing', { peerId: 'p2', name: 'Bob', active: true });
+        assert.equal(app.el('typing-bar').textContent, 'Alice, Bob are typing…');
+        es.emit('typing', { peerId: 'p1', name: 'Alice', active: false });
+        assert.equal(app.el('typing-bar').textContent, 'Bob is typing…');
+        es.emit('typing', { peerId: 'p2', name: 'Bob', active: false });
+        assert.equal(app.el('typing-bar').hidden, true);
+        assert.equal(app.el('typing-bar').textContent, '');
+
+        // Wordle modal open, guess, share, and live SSE update
+        assert.equal(app.el('wordle-open-btn').hidden, false);
+        app.el('wordle-open-btn').click();
+        await flush();
+        assert.equal(app.el('wordle-modal').hidden, false);
+        assert.equal(app.el('wordle-grid').children.length, 6);
+        assert.equal(app.el('wordle-scoreboard').children.length, 1);
+
+        // Type 'CRANE' and press Enter on Wordle keyboard
+        const keys = [];
+        for (const row of app.el('wordle-keyboard').children) {
+            for (const btn of row.children) keys.push(btn);
+        }
+        for (const letter of ['C', 'R', 'A', 'N', 'E', 'Enter']) {
+            const keyBtn = keys.find(b => b.dataset.key === letter);
+            assert.ok(keyBtn, `Missing key ${letter}`);
+            keyBtn.click();
+        }
+        await flush();
+        assert.deepEqual(guessBodies, [{ word: 'crane' }]);
+        assert.equal(app.el('wordle-share-btn').hidden, false);
+
+        app.el('wordle-share-btn').click();
+        await flush();
+        assert.equal(shareCalls, 1);
+        assert.equal(app.el('wordle-share-btn').disabled, true);
+
+        es.emit('wordle', {
+            ...wordleState,
+            scoreboard: [
+                ...wordleState.scoreboard,
+                { playerId: 'p2', name: 'Bob', status: 'won', guesses: 4, streak: 1, avatarHash: null }
+            ]
+        });
+        assert.equal(app.el('wordle-scoreboard').children.length, 2);
+
+        app.el('wordle-close').click();
+        assert.equal(app.el('wordle-modal').hidden, true);
+    } finally {
+        app.mocks.restore();
     }
 });

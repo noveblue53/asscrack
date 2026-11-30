@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile PWA Daily Wordle, profile avatars, and live typing indicators** (`src/application/mobile-bridge.mjs`, `src/application/main.js`, `src/mobile/transport.js`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-bridge.test.mjs`, `test/mobile-client.test.mjs`):
+  - Added authenticated `/api/wordle`, `/api/wordle/guess`, `/api/wordle/share`, and `/api/avatar/:hash` (strict 16-64 hex hash check) routes to `mobile-bridge.mjs`, plus live `wordle` and `typing` SSE events.
+  - Added profile avatar rendering in mobile chat and buddy rows, auto-hiding live typing indicators above the mobile composer, and a mobile Daily Wordle modal with keyboard input, share-to-chat, and scoreboard.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-bridge.test.mjs test/mobile-client.test.mjs` (`15` pass, `0` fail).
+
 - **Daily Wordle Hard mode, high-contrast colors, invalid-guess shake, and guess distribution** (`src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/wordle-ui.js`, `src/application/wordle.css`, `src/application/index.html`, `src/application/wordle-window.html`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
   - Added `validateHardGuess` in `wordle.mjs` and client-side Hard mode enforcement (`asscrack.wordleHardMode.v1`), high-contrast colorblind mode (`asscrack.wordleContrast.v1`, `data-wordle-contrast="high"`), `.shake` row animation on invalid guesses, and 1-6 guess distribution bars in `#wordle-stats` (`stats.distribution` persisted in `wordleStore`).
   - Verified (`127.0.0.1` / `this PC`): `node --test test/wordle.test.mjs test/wordle-ui.test.mjs test/wordle-popout.test.mjs` (`20` pass, `0` fail).

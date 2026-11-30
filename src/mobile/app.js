@@ -19,6 +19,16 @@ const CRT_KEY = 'asscrack.crt.v1';
 const INSTALL_SEEN_KEY = 'asscrack.installPrompted.v1';
 const NAME_COLORS = 8;
 const GROUP_MS = 5 * 60 * 1000;
+const VALID_AVATAR_HASH = /^[a-f0-9]{16,64}$/i;
+const WORDLE_ROWS = 6;
+const WORDLE_COLS = 5;
+const WORDLE_KEY_ROWS = [
+    ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+    ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+    ['Enter', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 'Backspace']
+];
+const WORDLE_MARK_CLASS = { g: 'correct', y: 'present', b: 'absent' };
+const WORDLE_RANK = { b: 1, y: 2, g: 3 };
 
 const pairScreen = byId('pair-screen');
 const appScreen = byId('app-screen');
@@ -75,6 +85,16 @@ const installPromptBtn = byId('install-prompt-btn');
 const imageModal = byId('image-modal');
 const imageModalImg = byId('image-modal-img');
 
+const wordleOpenBtn = byId('wordle-open-btn');
+const wordleModal = byId('wordle-modal');
+const wordleCloseBtn = byId('wordle-close');
+const wordleMeta = byId('wordle-meta');
+const wordleStatus = byId('wordle-status');
+const wordleGrid = byId('wordle-grid');
+const wordleKeyboard = byId('wordle-keyboard');
+const wordleShareBtn = byId('wordle-share-btn');
+const wordleScoreboard = byId('wordle-scoreboard');
+
 const state = {
     savedRooms: [],
     activeRoom: null,
@@ -92,6 +112,11 @@ const state = {
 };
 
 const themeButtons = new Map();
+const wordleTiles = [];
+const wordleKeyButtons = new Map();
+let wordleState = null;
+let wordleDraft = '';
+let wordleBusy = false;
 let typingTimer = null;
 let typingSent = false;
 let unreadBelow = 0;
@@ -185,6 +210,35 @@ function firstLetter(name) {
     return first ? first.toUpperCase() : '?';
 }
 
+function validAvatarHash(hash) {
+    return typeof hash === 'string' && VALID_AVATAR_HASH.test(hash);
+}
+
+function createAvatarImg(hash, className) {
+    const img = document.createElement('img');
+    img.className = className;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = transport.avatarUrl(hash);
+    img.addEventListener('error', () => {
+        img.hidden = true;
+    });
+    return img;
+}
+
+function resolveMessageAvatarHash(item) {
+    if (validAvatarHash(item?.avatarHash)) return item.avatarHash;
+    if (item?.own && state.selfPeerId) {
+        const self = state.members.find(m => m.peerId === state.selfPeerId);
+        if (validAvatarHash(self?.avatarHash)) return self.avatarHash;
+    }
+    if (item?.peerId) {
+        const member = state.members.find(m => m.peerId === item.peerId);
+        if (validAvatarHash(member?.avatarHash)) return member.avatarHash;
+    }
+    return null;
+}
+
 function activeChannelName() {
     const ch = state.channels.find(c => c.id === state.activeChannelId);
     return ch?.name || state.activeChannelId || 'general';
@@ -237,9 +291,9 @@ function renderTopbar() {
         if (channelSelect) channelSelect.hidden = true;
         emptyRoom.hidden = false;
         messagesEl.hidden = true;
-        typingBar.hidden = true;
         composer.hidden = true;
         leaveRoomBtn.hidden = true;
+        if (wordleOpenBtn) wordleOpenBtn.hidden = true;
         unreadBelow = 0;
         updateJumpLatest();
     } else {
@@ -249,10 +303,11 @@ function renderTopbar() {
         if (channelSelect) channelSelect.hidden = false;
         emptyRoom.hidden = true;
         messagesEl.hidden = false;
-        typingBar.hidden = false;
         composer.hidden = false;
         leaveRoomBtn.hidden = false;
+        if (wordleOpenBtn) wordleOpenBtn.hidden = false;
     }
+    renderTyping();
 
     if (state.roomSwitchBlocked) {
         guardBanner.hidden = false;
@@ -362,6 +417,9 @@ function renderMembers() {
         avatar.className = `avatar ${nameColorClass(displayName)}`;
         avatar.dataset.presence = pState;
         avatar.textContent = firstLetter(displayName);
+        if (validAvatarHash(m.avatarHash)) {
+            avatar.appendChild(createAvatarImg(m.avatarHash, 'avatar-pic'));
+        }
         btn.appendChild(avatar);
 
         const nameWrap = document.createElement('span');
@@ -422,13 +480,16 @@ function renderWhisperBar() {
 }
 
 function renderTyping() {
-    const names = [...state.typingPeers.values()].filter(Boolean);
+    const names = state.activeRoom ? [...state.typingPeers.values()].filter(Boolean) : [];
     if (names.length === 0) {
         typingBar.textContent = '';
+        typingBar.hidden = true;
     } else if (names.length === 1) {
         typingBar.textContent = `${names[0]} is typing…`;
+        typingBar.hidden = false;
     } else {
         typingBar.textContent = `${names.join(', ')} are typing…`;
+        typingBar.hidden = false;
     }
 }
 
@@ -451,7 +512,13 @@ function appendMessageElement(item, cont = false) {
             : (item.from || 'Buddy');
         const from = document.createElement('span');
         from.className = `from ${nameColorClass(item.from || senderLabel)}`;
-        from.textContent = senderLabel;
+        const avatarHash = resolveMessageAvatarHash(item);
+        if (avatarHash) {
+            from.appendChild(createAvatarImg(avatarHash, 'msg-avatar'));
+        }
+        const fromText = document.createElement('span');
+        fromText.textContent = senderLabel;
+        from.appendChild(fromText);
         li.appendChild(from);
     }
 
@@ -600,7 +667,14 @@ transport.onEvent('members', data => {
         state.members = data.members;
         renderMembers();
         renderTopbar();
+        renderMessages();
     }
+});
+
+transport.onEvent('wordle', data => {
+    if (!data) return;
+    wordleState = data;
+    renderWordle();
 });
 
 transport.onEvent('topic', data => {
@@ -801,21 +875,212 @@ imageModal.addEventListener('click', () => {
 });
 
 document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape') return;
-    if (!imageModal.hidden) {
-        imageModal.hidden = true;
-        imageModalImg.src = '';
-    } else if (themeModal && !themeModal.hidden) {
-        themeModal.hidden = true;
-    } else if (installModal && !installModal.hidden) {
-        dismissInstallModal();
-    } else if (!roomsDrawer.hidden) {
-        roomsDrawer.hidden = true;
-    } else if (!membersDrawer.hidden) {
-        membersDrawer.hidden = true;
+    if (ev.key === 'Escape') {
+        if (!imageModal.hidden) {
+            imageModal.hidden = true;
+            imageModalImg.src = '';
+        } else if (wordleModal && !wordleModal.hidden) {
+            wordleModal.hidden = true;
+        } else if (themeModal && !themeModal.hidden) {
+            themeModal.hidden = true;
+        } else if (installModal && !installModal.hidden) {
+            dismissInstallModal();
+        } else if (!roomsDrawer.hidden) {
+            roomsDrawer.hidden = true;
+        } else if (!membersDrawer.hidden) {
+            membersDrawer.hidden = true;
+        }
+        return;
+    }
+    if (wordleModal && !wordleModal.hidden && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        if (ev.key === 'Enter' || ev.key === 'Backspace' || /^[a-z]$/i.test(ev.key)) {
+            ev.preventDefault();
+            void handleWordleKey(ev.key);
+        }
     }
 });
 
+function initWordle() {
+    if (wordleGrid && wordleTiles.length === 0) {
+        wordleGrid.replaceChildren();
+        for (let r = 0; r < WORDLE_ROWS; r++) {
+            const row = document.createElement('div');
+            row.className = 'wordle-row';
+            const rowTiles = [];
+            for (let c = 0; c < WORDLE_COLS; c++) {
+                const tile = document.createElement('div');
+                tile.className = 'wordle-tile';
+                row.appendChild(tile);
+                rowTiles.push(tile);
+            }
+            wordleGrid.appendChild(row);
+            wordleTiles.push(rowTiles);
+        }
+    }
+    if (wordleKeyboard && wordleKeyButtons.size === 0) {
+        wordleKeyboard.replaceChildren();
+        for (const rowKeys of WORDLE_KEY_ROWS) {
+            const row = document.createElement('div');
+            row.className = 'wordle-key-row';
+            for (const key of rowKeys) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'wordle-key' + (key === 'Enter' || key === 'Backspace' ? ' wordle-key-wide' : '');
+                btn.dataset.key = key;
+                btn.textContent = key === 'Backspace' ? '⌫' : key;
+                btn.addEventListener('click', () => {
+                    void handleWordleKey(key);
+                });
+                row.appendChild(btn);
+                if (key.length === 1) wordleKeyButtons.set(key.toLowerCase(), btn);
+            }
+            wordleKeyboard.appendChild(row);
+        }
+    }
+}
+
+function renderWordle() {
+    const view = wordleState;
+    if (wordleMeta) {
+        wordleMeta.textContent = view ? `#${view.puzzleNumber ?? ''} · ${view.day ?? ''}` : '';
+    }
+    const guesses = view?.guesses ?? [];
+    const playing = !view || view.status === 'playing';
+    const activeRow = playing ? guesses.length : -1;
+
+    for (let r = 0; r < WORDLE_ROWS; r++) {
+        const committed = guesses[r];
+        for (let c = 0; c < WORDLE_COLS; c++) {
+            const tile = wordleTiles[r]?.[c];
+            if (!tile) continue;
+            tile.className = 'wordle-tile';
+            if (committed) {
+                tile.textContent = committed.word[c].toUpperCase();
+                tile.classList.add(WORDLE_MARK_CLASS[committed.marks[c]] ?? 'absent');
+            } else if (r === activeRow) {
+                const ch = wordleDraft[c] ?? '';
+                tile.textContent = ch.toUpperCase();
+                if (ch) tile.classList.add('active');
+            } else {
+                tile.textContent = '';
+            }
+        }
+    }
+
+    const bestMarks = new Map();
+    for (const g of guesses) {
+        for (let i = 0; i < WORDLE_COLS; i++) {
+            const ch = g.word[i].toLowerCase();
+            const mark = g.marks[i];
+            if ((WORDLE_RANK[mark] ?? 0) > (WORDLE_RANK[bestMarks.get(ch)] ?? 0)) {
+                bestMarks.set(ch, mark);
+            }
+        }
+    }
+    for (const [ch, btn] of wordleKeyButtons) {
+        btn.className = 'wordle-key';
+        const mark = bestMarks.get(ch);
+        if (mark) btn.classList.add(WORDLE_MARK_CLASS[mark]);
+    }
+
+    if (wordleStatus) {
+        if (!view) wordleStatus.textContent = 'Loading…';
+        else if (view.puzzleError) wordleStatus.textContent = view.puzzleError;
+        else if (view.status === 'won') wordleStatus.textContent = `Solved in ${guesses.length}/6!`;
+        else if (view.status === 'lost') wordleStatus.textContent = `Answer: ${(view.answer || '').toUpperCase()}`;
+        else wordleStatus.textContent = `Streak: ${view.stats?.current ?? 0} · Group: ${view.groupStreak?.current ?? 0}`;
+    }
+
+    if (wordleShareBtn) {
+        const canShowShare = Boolean(view && !playing && view.shareText);
+        wordleShareBtn.hidden = !canShowShare;
+        wordleShareBtn.disabled = Boolean(view?.shared);
+        wordleShareBtn.textContent = view?.shared ? 'Shared to #general' : 'Share to #general';
+    }
+
+    if (wordleScoreboard) {
+        wordleScoreboard.replaceChildren();
+        for (const entry of view?.scoreboard ?? []) {
+            const li = document.createElement('li');
+            li.className = 'wordle-score-row';
+            if (validAvatarHash(entry.avatarHash)) {
+                li.appendChild(createAvatarImg(entry.avatarHash, 'msg-avatar'));
+            }
+            const name = document.createElement('span');
+            name.className = 'wordle-score-name';
+            name.textContent = entry.name || 'Buddy';
+            const res = document.createElement('span');
+            res.className = 'wordle-score-result';
+            res.textContent = entry.status === 'won' ? `${entry.guesses}/6` : 'X/6';
+            li.append(name, res);
+            wordleScoreboard.appendChild(li);
+        }
+    }
+}
+
+async function handleWordleKey(key) {
+    if (!wordleState || wordleState.status !== 'playing' || wordleBusy || wordleModal?.hidden) return;
+    if (key === 'Backspace') {
+        if (wordleDraft.length > 0) {
+            wordleDraft = wordleDraft.slice(0, -1);
+            renderWordle();
+        }
+        return;
+    }
+    if (key === 'Enter') {
+        if (wordleDraft.length !== WORDLE_COLS) {
+            if (wordleStatus) wordleStatus.textContent = 'Not enough letters';
+            return;
+        }
+        wordleBusy = true;
+        try {
+            wordleState = await transport.guessWordle(wordleDraft);
+            wordleDraft = '';
+            renderWordle();
+        } catch (err) {
+            if (wordleStatus) wordleStatus.textContent = err.message;
+        } finally {
+            wordleBusy = false;
+        }
+        return;
+    }
+    if (/^[a-z]$/i.test(key) && wordleDraft.length < WORDLE_COLS) {
+        wordleDraft += key.toLowerCase();
+        renderWordle();
+    }
+}
+
+async function openWordleModal() {
+    roomsDrawer.hidden = true;
+    if (!wordleModal) return;
+    wordleModal.hidden = false;
+    wordleDraft = '';
+    renderWordle();
+    try {
+        wordleState = await transport.getWordle();
+        renderWordle();
+    } catch (err) {
+        if (wordleStatus) wordleStatus.textContent = err.message;
+    }
+}
+
+wordleOpenBtn?.addEventListener('click', () => { void openWordleModal(); });
+wordleCloseBtn?.addEventListener('click', () => { if (wordleModal) wordleModal.hidden = true; });
+wordleModal?.addEventListener('click', ev => { if (ev.target === wordleModal) wordleModal.hidden = true; });
+wordleShareBtn?.addEventListener('click', async () => {
+    if (wordleBusy || wordleState?.shared) return;
+    wordleBusy = true;
+    try {
+        wordleState = await transport.shareWordle();
+        renderWordle();
+    } catch (err) {
+        if (wordleStatus) wordleStatus.textContent = err.message;
+    } finally {
+        wordleBusy = false;
+    }
+});
+
+initWordle();
 initThemes();
 
 async function boot() {

@@ -19,6 +19,7 @@ const SSE_EVENTS = [
     'topic',
     'media-changed',
     'guard-changed',
+    'wordle',
     'revoked',
     'bridge-stopped'
 ];
@@ -230,6 +231,28 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         return `${baseUrl}/api/media/${encodeURIComponent(id)}${q}`;
     }
 
+    async function getWordle() {
+        return requestJson('/api/wordle');
+    }
+
+    async function guessWordle(word) {
+        return requestJson('/api/wordle/guess', {
+            method: 'POST',
+            body: { word: String(word || '') }
+        });
+    }
+
+    async function shareWordle() {
+        return requestJson('/api/wordle/share', {
+            method: 'POST',
+            body: {}
+        });
+    }
+
+    function avatarUrl(hash) {
+        return `${baseUrl}/api/avatar/${encodeURIComponent(String(hash || '').toLowerCase())}`;
+    }
+
     return {
         connect,
         disconnect,
@@ -244,7 +267,11 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         sendMessage,
         sendWhisper,
         sendTyping,
+        getWordle,
+        guessWordle,
+        shareWordle,
         mediaUrl,
+        avatarUrl,
         onEvent,
         offEvent
     };
