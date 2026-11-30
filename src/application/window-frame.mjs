@@ -63,7 +63,8 @@ export function createWindowFrame(profile, platform = process.platform) {
                 }
             }
         };
-        attached.set(win.webContents, { win, page });
+        const contents = win.webContents;
+        attached.set(contents, { win, page });
         if (registeredIpc !== ipc) {
             registeredIpc = ipc;
             for (const [key, handle] of Object.entries(handlers)) {
@@ -82,7 +83,7 @@ export function createWindowFrame(profile, platform = process.platform) {
         win.on('maximize', reportState);
         win.on('unmaximize', reportState);
         win.once('closed', () => {
-            attached.delete(win.webContents);
+            attached.delete(contents);
             if (attached.size === 0 && registeredIpc === ipc) {
                 for (const key of Object.keys(handlers)) ipc.removeHandler('asscrack:frame-' + key);
                 registeredIpc = null;
