@@ -381,6 +381,11 @@ const avatars = createAvatars({ dir: path.join(app.getPath('userData'), 'avatars
             avatarTimer = null;
             sendToWindow('asscrack:avatars', avatars.view());
             friendLinks.avatarsChanged();
+            if (node) {
+                const wv = withWordleAvatars(node.wordleState());
+                sendToWindow('asscrack:wordle', wv);
+                wordlePopout?.view(wv);
+            }
         }, 100);
     } });
 queryRoomIpc('asscrack:avatars', () => avatars.view());
@@ -2402,14 +2407,28 @@ handleRoomIpc('asscrack:ready-close', (_event, id) => {
     return node.closeReady(id);
 });
 
-handleRoomIpc('asscrack:wordle-state', () => node?.wordleState() ?? null);
+function withWordleAvatars(view) {
+    if (!view || typeof view !== 'object') return view;
+    const av = avatars.view();
+    const attach = list => (list ?? []).map(entry => ({
+        ...entry,
+        avatarHash: entry.mine ? av.self : (av.devices?.[entry.playerId] ?? av.peers?.[entry.playerId] ?? null)
+    }));
+    return {
+        ...view,
+        scoreboard: attach(view.scoreboard),
+        yesterday: view.yesterday ? { ...view.yesterday, scoreboard: attach(view.yesterday.scoreboard) } : null
+    };
+}
+
+handleRoomIpc('asscrack:wordle-state', () => withWordleAvatars(node?.wordleState() ?? null));
 handleRoomIpc('asscrack:wordle-guess', (_event, word) => {
     if (!node) throw new Error('Not logged in');
-    return node.wordleGuess(typeof word === 'string' ? word : '');
+    return withWordleAvatars(node.wordleGuess(typeof word === 'string' ? word : ''));
 });
 handleRoomIpc('asscrack:wordle-shared', () => {
     if (!node) throw new Error('Not logged in');
-    return node.wordleMarkShared();
+    return withWordleAvatars(node.wordleMarkShared());
 });
 
 handleRoomIpc('asscrack:host', () => {

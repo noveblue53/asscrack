@@ -452,7 +452,14 @@
             </div>
             <aside class="wordle-side" aria-label="Room scoreboard">
               <div id="wordle-stats" class="wordle-stats"></div>
-              <h3 id="wordle-board-title">Room scoreboard</h3>
+              <div class="wordle-board-head">
+                <h3 id="wordle-board-title">Room scoreboard</h3>
+                <div id="wordle-board-tabs" class="wordle-board-tabs" hidden>
+                  <button id="wordle-tab-today" type="button" aria-pressed="true">Today</button>
+                  <button id="wordle-tab-yesterday" type="button" aria-pressed="false">Yesterday</button>
+                </div>
+              </div>
+              <div id="wordle-board-summary" class="wordle-summary"></div>
               <p id="wordle-board-empty">No scores yet today.</p>
               <ul id="wordle-scoreboard" class="wordle-scoreboard"></ul>
             </aside>
