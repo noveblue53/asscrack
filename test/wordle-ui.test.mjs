@@ -1,9 +1,10 @@
 // Daily Wordle UI test in fake DOM (renderer-fixture.mjs) backed by real wordle.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { loadRoomWindow, settle } from './helpers/renderer-fixture.mjs';
 import { createClock } from './helpers/fake-clock.mjs';
 import { createWordle, dailyWord, wordleRoomTag } from '../src/network/wordle.mjs';
@@ -377,4 +378,93 @@ test('wordle-ui shows retry when NYT puzzle is unavailable, blocks guesses, and 
     await settle();
     assert.equal(f.el('wordle-retry').hidden, true);
     assert.equal(f.window.wordleUi.view().puzzleStatus, 'ready');
+});
+
+test('wordle-ui keyboard marks status classes, promotes present to correct, and outranks theme button styles', async () => {
+    const clock = createClock();
+    const guesses = [];
+    const view = () => ({
+        day: '2026-11-30',
+        puzzleNumber: 1990,
+        puzzleStatus: 'ready',
+        puzzleSource: 'nyt',
+        puzzleError: null,
+        status: 'playing',
+        guesses: [...guesses],
+        maxGuesses: 6,
+        answer: null,
+        shared: false,
+        shareText: null,
+        stats: { current: 0, best: 0, played: 0, won: 0 },
+        groupStreak: { current: 0, best: 0 },
+        scoreboard: [],
+        yesterday: null
+    });
+
+    const f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => view(),
+            guessWordle: async () => view(),
+            markWordleShared: async () => view()
+        }
+    });
+    await f.login('Parker');
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+
+    const key = ch => f.el('wordle-keyboard').querySelector(`[data-key="${ch}"]`);
+
+    guesses.push({ word: 'roate', marks: 'ygbgb' });
+    f.handlers.onWordle(view());
+    assert.equal(key('R').classList.contains('present'), true);
+    assert.equal(key('O').classList.contains('correct'), true);
+    assert.equal(key('A').classList.contains('absent'), true);
+    assert.equal(key('T').classList.contains('correct'), true);
+    assert.equal(key('E').classList.contains('absent'), true);
+    assert.equal(key('Q').classList.contains('correct') || key('Q').classList.contains('present') || key('Q').classList.contains('absent'), false);
+
+    guesses.push({ word: 'ports', marks: 'bgggb' });
+    f.handlers.onWordle(view());
+    assert.equal(key('R').classList.contains('correct'), true);
+    assert.equal(key('R').classList.contains('present'), false);
+    assert.equal(key('P').classList.contains('absent'), true);
+    assert.equal(key('S').classList.contains('absent'), true);
+    assert.equal(key('Q').classList.contains('correct') || key('Q').classList.contains('present') || key('Q').classList.contains('absent'), false);
+
+    f.window.wordleUi.reset();
+    for (const ch of ['R', 'O', 'A', 'T', 'E', 'P', 'S']) {
+        for (const cls of ['correct', 'present', 'absent']) {
+            assert.equal(key(ch).classList.contains(cls), false);
+        }
+    }
+
+    const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    const themesCss = readFileSync(join(rootDir, 'src/application/themes.css'), 'utf8');
+    const wordleCss = readFileSync(join(rootDir, 'src/application/wordle.css'), 'utf8');
+
+    const themeBtnMatch = themesCss.match(/^(:root\[data-theme\]\s+button[^\n{]*)/m);
+    assert.ok(themeBtnMatch, 'themes.css must contain :root[data-theme] button selector');
+    const themeBtnSel = themeBtnMatch[1].replace(/,\s*$/, '');
+
+    const specificity = selector => {
+        const cleaned = selector.replace(/:not\(:where\([^)]*\)\)/g, '').replace(/:where\([^)]*\)/g, '');
+        const ids = (cleaned.match(/#[a-zA-Z_-][\w-]*/g) || []).length;
+        const classes = (cleaned.match(/\.[a-zA-Z_-][\w-]*/g) || []).length
+            + (cleaned.match(/\[[^\]]+\]/g) || []).length
+            + (cleaned.match(/:(?!is\(|where\(|not\()[a-zA-Z_-][\w-]*/g) || []).length;
+        const types = (cleaned.replace(/#[a-zA-Z_-][\w-]*/g, ' ').replace(/\.[a-zA-Z_-][\w-]*/g, ' ').replace(/\[[^\]]+\]/g, ' ').replace(/:[a-zA-Z_-][\w-]*/g, ' ').match(/\b[a-zA-Z][\w-]*/g) || []).length;
+        return [ids, classes, types];
+    };
+    const cmpSpec = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    const themeSpec = specificity(themeBtnSel);
+
+    for (const status of ['correct', 'present', 'absent']) {
+        const re = new RegExp(`([^,{]+\\.wordle-key\\.${status})\\s*(?:,|\\{)`);
+        const m = wordleCss.match(re);
+        assert.ok(m, `wordle.css must style .wordle-key.${status}`);
+        assert.ok(cmpSpec(specificity(m[1]), themeSpec) > 0, `${m[1].trim()} (${specificity(m[1])}) must outrank ${themeBtnSel.trim()} (${themeSpec})`);
+    }
+    assert.match(wordleCss, /#wordle-keyboard\s+\.wordle-key:is\(\.correct,\s*\.present,\s*\.absent\)\s*\{[^}]*box-shadow:\s*none\s*;/);
 });
