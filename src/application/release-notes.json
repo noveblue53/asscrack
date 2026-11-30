@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.12",
+    "date": "2026-11-30",
+    "notes": [
+      "- Mobile browser client fixes: reliable phone QR code scanning, safer pairing and auth handling, and cleaner room switching and SSE reconnect behavior.",
+      "- Room authority and file transfer reliability: stronger channel and room-code sync, safer file-swarm cancellation and partial resume metadata, and bounded voice/media stream limits.",
+      "- Voice, music, and desktop hardening: multi-channel voice and music-tree fixes, immediate UPnP cleanup when disabled, faster SQLite room archive writes, isolated image decoder window, and Windows 10 build/launcher fixes."
+    ]
+  },
+  {
     "version": "1.0.11",
     "date": "2026-11-28",
     "notes": [

@@ -114,7 +114,7 @@ test('the knock desk reports a knock that closes, a knock with no line in time, 
     const PEER = '12D3KooWFYQJyQtUQQSSPCcrznePVTc5jdQqKkQYaaMV5bpn9GQq'
     const { id, expires } = membership.roomCode()
     const code = readRoomCode(makeRoomCode({ room, key: roomKey, owner: identity.id, lan: true, codeId: id, expires, ownerPeer: PEER,
-        nodes: [] }, hash => membership.signRoomCode(hash)))
+        nodes: [] }, hash => membership.signRoomCode(hash)), { now: clock.now })
     const reports = []
     const desk = createKnockDesk({ membership, clock, limits: { promptMs: 5000, perVia: 3 },
         makeInvite: deviceId => makeMemberInvite({ room, key: roomKey, nodes: [], membership: membership.issue(deviceId, false) }),

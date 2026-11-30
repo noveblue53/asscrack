@@ -112,7 +112,7 @@ function harness(options = {}) {
     })
     function knock({ identity = createDeviceIdentity(), name = 'Kim', code = room1.code(), source = `peer-${Math.random()}`, via = 'relay-1',
         tamper = null } = {}) {
-        const parsed = readRoomCode(code)
+        const parsed = readRoomCode(code, { now: clock.now })
         const access = roomCodeAccess(parsed.room, parsed.key, parsed.owner, parsed.lan)
         const knocker = createKnocker({ code: parsed, access, identity, name })
         const run = { lines: [], ended: false, result: null, waiting: 0, identity, parsed }
@@ -151,13 +151,13 @@ test('Allow: the owner checks the device proof, shows the name and the device ma
     assert.equal(h.desk.answer(prompt.id, true), true)
     assert.equal(run.result.result, 'allowed')
     assert.ok(run.ended)
-    const invite = checkAllowedInvite(run.parsed, run.identity, run.result.invite)
+    const invite = checkAllowedInvite(run.parsed, run.identity, run.result.invite, { now: h.clock.now })
     assert.equal(invite.membership.grant.canHost, false)
     assert.equal(invite.membership.grant.deviceId, run.identity.id)
     assert.deepEqual(h.desk.list(), [])
     assert.equal(h.desk.answer(prompt.id, true), false, 'one answer only')
     // The invite is not for another device.
-    assert.throws(() => checkAllowedInvite(run.parsed, createDeviceIdentity(), run.result.invite), /not valid/)
+    assert.throws(() => checkAllowedInvite(run.parsed, createDeviceIdentity(), run.result.invite, { now: h.clock.now }), /not valid/)
 })
 
 test('a knock with a wrong device proof gets no prompt and no answer', async () => {

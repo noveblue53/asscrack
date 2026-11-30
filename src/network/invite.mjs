@@ -255,7 +255,7 @@ export function isRoomCode(code) {
 }
 
 // Returns { room, key, lan, owner, codeId, expires, ownerPeer, nodes, roomId }. Throws the texts of readInvite.
-export function readRoomCode(code) {
+export function readRoomCode(code, { now = Date.now } = {}) {
     if (typeof code !== 'string') throw new Error('The invite code is not text')
     const text = code.replace(/\s+/g, '')
     if (!text.startsWith(COMPACT_INVITE_PREFIX)) throw new Error('The invite code has a wrong prefix')
@@ -300,7 +300,7 @@ export function readRoomCode(code) {
     let access
     try { access = roomCodeAccess(room, key, owner, lan) } catch { throw new Error('The invite code has a bad owner') }
     if (!access.verifyCode(roomCodeHash(body), signature)) throw new Error('The invite code has a bad signature')
-    if (Date.now() > expires + EXPIRY_GRACE_MS) throw new Error(ROOM_CODE_EXPIRED)
+    if (now() > expires + EXPIRY_GRACE_MS) throw new Error(ROOM_CODE_EXPIRED)
     if (nodes.length > MAX_NODES || (!lan && !nodes.length)) throw new Error('The invite code has no valid node list')
     for (const n of nodes) {
         if (!validPeerId(n.id)) throw new Error('The invite code has a bad peer ID')
@@ -332,7 +332,7 @@ export function validAddr(addr) {
     }
 }
 
-export function readInvite(code) {
+export function readInvite(code, { now = Date.now } = {}) {
     if (typeof code !== 'string') throw new Error('The invite code is not text')
     const text = code.replace(/\s+/g, '')
     const prefix = [INVITE_PREFIX, PROTECTED_INVITE_PREFIX, COMPACT_INVITE_PREFIX].find(p => text.startsWith(p))
@@ -362,7 +362,7 @@ export function readInvite(code) {
     }
     const membership = protectedRoom ? inspectMembershipDescriptor(room, key, value.membership, { invite: true }) : null
     // L4 (P10a): an invite with an expiry time that is past (with a grace time for the clocks).
-    if (membership?.grant?.expires !== undefined && Date.now() > membership.grant.expires + EXPIRY_GRACE_MS) {
+    if (membership?.grant?.expires !== undefined && now() > membership.grant.expires + EXPIRY_GRACE_MS) {
         throw new Error(INVITE_EXPIRED)
     }
     if (!Array.isArray(nodes) || (!nodes.length && !membership?.lan) || nodes.length > MAX_NODES) {

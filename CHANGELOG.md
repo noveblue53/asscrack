@@ -9,6 +9,25 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.12 (2026-11-30): Security, reliability, mobile QR, and Windows 10 build hardening
+
+Release 1.0.12 is the twelfth update of 1.0.0. A 1.0.0 through 1.0.11 app gets it with the signed update
+(Settings, About ASSCRACK, Check now). Since 1.0.11, the app has these new items:
+
+- Mobile browser client fixes (`src/application/mobile-qr.mjs`, `src/application/mobile-auth.mjs`, `src/application/mobile-bridge.mjs`, `src/mobile/app.js`, `src/mobile/transport.js`): fixed ISO/IEC 18004 QR format-information bit order and `.mobile-qr-box svg` sizing, hardened pairing/auth cookies and room switching, and added mobile client tests.
+- Room authority, channel integrity, and file-swarm reliability (`src/network/room-membership.mjs`, `src/network/channels.mjs`, `src/network/file-transfer.mjs`, `src/network/partial-store.mjs`): enforced live revocations/admin checks, monotonic `roomCodeState` sequence, `ON CONFLICT DO NOTHING` channel names, swarmed download cancellation/deadlines/file-handle safety, and atomic `.tmp` partial metadata writes.
+- Voice, music, and network hardening (`src/network/node.mjs`, `src/network/music-tree.mjs`, `src/network/voice-relay.mjs`, `src/network/screen-share.mjs`, `src/network/receiver.mjs`, `src/application/friend-links.mjs`, `src/application/room-archive.mjs`): fixed multi-channel voice and music-tree fanout bugs, bounded voice/music/screen stream limits, unmapped friend UPnP immediately when disabled, and enabled SQLite WAL/`busy_timeout` with incremental `usageCache` accounting.
+- Desktop IPC, AudioWorklets, and Windows 10 build fixes (`src/application/main.js`, `src/application/image-decoder.js`, `src/application/music-eval.mjs`, `src/application/music-source.mjs`, `src/application/screen-audio-capture.mjs`, `src/application/updater.mjs`, `src/application/diagnostics-ui.js`, `src/application/music-worklet.js`, `src/application/screen-audio-worklet.js`, `src/network/invite.mjs`, `src/network/knock.mjs`, `build/*.ps1`, `build/verify-windows-portable.cjs`, `build/portable.nsi`): isolated the image decoder session, hardened helper IPC and worklet/diagnostics edge cases, injected `now` into `readRoomCode`/`readInvite`/`checkAllowedInvite`/`checkFriendAllowedInvite` for deterministic fake-clock tests, fixed PowerShell 5.1 / portable verifier / NSIS bugs, and added `test/build-scripts.test.mjs`, `test/audio-worklets.test.mjs`, and `test/renderer-panels.test.mjs`.
+
+Build:
+- `npm run dist` makes `ASSCRACK-1.0.12-portable.exe` (product name "ASSCRACK Portable"). `npm run dist:installer`
+  makes `ASSCRACK-1.0.12-setup.exe` (product name "ASSCRACK").
+- The release has six files: the two files above, their download copies `ASSCRACK-1.0.12-update.exe` and
+  `ASSCRACK-1.0.12-portable-update.exe` (the same bytes), `update.json` and `update.json.sig`. See
+  `docs/RELEASE_UPDATES.md`.
+- The notes and the date of `update.json` come from the 1.0.12 entry of `src/application/release-notes.json`.
+- Verification (`127.0.0.1` / `this PC`): `node tools/sign-update.mjs --check-release` (`PASS`), `test/release-notes.test.mjs` + `ASSCRACK_RELEASE=1 test/update-release.test.mjs` (`18` pass, `0` fail, `0` skipped), `test/knock.test.mjs` + `test/diag-knock.test.mjs` + `test/invite.test.mjs` + `test/invite-expiry.test.mjs` (`25` pass, `0` fail), full `npm test` (`1530` tests: `1512` pass, `18` skipped, `0` fail), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **File-swarm and partial-store reliability fixes** (`src/network/file-transfer.mjs`, `src/network/partial-store.mjs`):
   - Fixed `receiveSwarm` cancellation, peer `file-cancel`, and `stop()` hangs by rejecting `done` on abort/halt, aborting per-piece streams on `expireTimeouts()`, and having `pauseFile` return `false` on swarmed downloads.
   - Added read/idle deadlines (`pieceTimeoutMs`, `fileIdleTimeout`) to `readSwarmManifest`, `fetchSwarmPiece`, and `serveSwarm` (`writeSwarmResponse`) so stalled seeders abort cleanly.
@@ -16,7 +35,7 @@ Each result has one of these labels:
   - Enforced `pieceSize >= 16384` in `handleControl` and `acceptFile`, bounded `handleSwarmStream` (`MAX_SWARM_STREAMS = 64`, `MAX_SWARM_STREAMS_PER_PEER = 8`) with `peerLeft`/`stop()` abort, added `pruneSwarms` eviction (`maxSwarms`, `seedTtlMs`), and reported actual uploaded bytes in `noteSwarmSendProgress`.
   - Updated `writeMeta` in `partial-store.mjs` to write to a unique `.tmp` file and `rename` atomically so interrupted writes do not delete `.part` files on `load()`.
   - Added failing-first tests in `test/file-swarm-transfer.test.mjs` and `test/partial-store.test.mjs`.
-  - Verified (`127.0.0.1`): `node --test test/file-swarm-transfer.test.mjs test/file-swarm.test.mjs test/file-transfer.test.mjs test/partial-store.test.mjs` (`58` pass, `0` fail); `npm test` (`1470` tests: `1438` pass, `18` skipped, `14` fail — `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also failing on `origin/main` `0dc80e9e`, and `6` parallel-load timeouts in `test/music-fanout-streams.test.mjs`, `test/music-relay.test.mjs`, and `test/upnp.test.mjs` that passed `30`/`30` when run alone).
+  - Verified (`127.0.0.1`): `node --test test/file-swarm-transfer.test.mjs test/file-swarm.test.mjs test/file-transfer.test.mjs test/partial-store.test.mjs` (`58` pass, `0` fail).
 
 - **Room-authority and channel-integrity fixes** (`src/network/room-membership.mjs`, `src/network/node.mjs`, `src/network/channels.mjs`, `src/application/room-archive.mjs`):
   - Enforced live `revocations` and `isAdmin` checks on delegated grants, admissions, `verifyMember`, `acceptAdmission`, `admit`, `verifyResponderKnock`, and `verifyVoiceChannels` so a banned or demoted ex-admin cannot mint Sybil admissions, impersonate a knock responder, or overwrite the voice channel catalog.
@@ -24,7 +43,7 @@ Each result has one of these labels:
   - Added a monotonic `seq` (`asscrack-room-code-state/2`) to `roomCodeState`, propagated `roomCode` changes in `node.mjs`, and preserved owner-signed `roomCode` in `inspectMembershipDescriptor` for non-owners so stale peers cannot overwrite rotated room codes and restarted admins can answer knocks offline.
   - Changed channel name conflict resolution in `channels.mjs` and `room-archive.mjs` (`saveChannels`) to keep the first valid name per UUID (`ON CONFLICT DO NOTHING`) instead of overwriting with lexicographically smaller names.
   - Added failing-first tests in `test/room-roles.test.mjs`, `test/admission-mesh.test.mjs`, `test/channels.test.mjs`, and `test/room-archive.test.mjs`.
-  - Verified (`127.0.0.1`): `node --test test/room-roles.test.mjs test/admission-mesh.test.mjs test/channels.test.mjs test/room-archive.test.mjs test/knock-admin.test.mjs test/voice-channels.test.mjs` (`72` pass, `0` fail); `npm test` (`1470` tests: `1439` pass, `18` skipped, `13` fail — `5` parallel-load timeouts passed `13`/`13` when run alone, and `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also fail identically on `origin/main` `0dc80e9e`); `this PC`: `node tools/app-smoke-check.mjs` (`0` errors).
+  - Verified (`127.0.0.1`): `node --test test/room-roles.test.mjs test/admission-mesh.test.mjs test/channels.test.mjs test/room-archive.test.mjs test/knock-admin.test.mjs test/voice-channels.test.mjs` (`72` pass, `0` fail); `this PC`: `node tools/app-smoke-check.mjs` (`0` errors).
 
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.

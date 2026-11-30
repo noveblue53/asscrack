@@ -306,8 +306,8 @@ export function createKnocker({ code, access, identity, name }) {
 
 // The device invite of Allow: the code must name the room of the room code, its owner, and this device.
 // Returns the value of readInvite.
-export function checkAllowedInvite(code, identity, invite) {
-    const value = readInvite(invite)
+export function checkAllowedInvite(code, identity, invite, { now = Date.now } = {}) {
+    const value = readInvite(invite, { now })
     if (value.room !== code.room || value.key !== code.key || value.membership?.owner !== code.owner ||
         value.membership.lan !== code.lan || value.membership.grant?.deviceId !== identity.id ||
         typeof value.membership.grant.canHost !== 'boolean') {
@@ -319,8 +319,8 @@ export function checkAllowedInvite(code, identity, invite) {
 // easy-join part 3: the device invite of Allow after a friend knock. The joiner knows the room ID and the owner device
 // ID of the announce line of the friend, not the room key. The room ID of the invite (the room, the key, the owner and
 // the LAN flag) must be that room ID. Returns the value of readInvite.
-export function checkFriendAllowedInvite({ roomId, owner }, identity, invite) {
-    const value = readInvite(invite)
+export function checkFriendAllowedInvite({ roomId, owner }, identity, invite, { now = Date.now } = {}) {
+    const value = readInvite(invite, { now })
     const m = value.membership
     let id = null
     try { id = roomCodeAccess(value.room, value.key, m?.owner, m?.lan).roomId } catch { id = null }
