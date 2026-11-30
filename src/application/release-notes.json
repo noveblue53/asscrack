@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.17",
+    "date": "2026-11-30",
+    "notes": [
+      "- Fixed a crash (Object has been destroyed) when closing the main window or popout windows (Daily Wordle, Friends, Friend Chat, Voice Monitor), and hardened window-close cleanup in mobile reload and voice monitor."
+    ]
+  },
+  {
     "version": "1.0.16",
     "date": "2026-11-30",
     "notes": [

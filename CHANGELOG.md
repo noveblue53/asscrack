@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.17 (2026-11-30): Fix window-close crash
+
+Release 1.0.17 is the seventeenth update of 1.0.0.
+
 - **Window close crash fix** (`src/application/window-frame.mjs`, `src/application/mobile-bridge.mjs`, `src/application/voice-monitor.mjs`, `test/window-frame.test.mjs`, `test/mobile-bridge.test.mjs`):
   - Cached `win.webContents` during `windowFrame.attach()` and `waitForWindowReload()`, and guarded `isDestroyed()` in `window-frame.mjs`, `mobile-bridge.mjs`, and `voice-monitor.mjs` so closing a window never throws `TypeError: Object has been destroyed`.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/window-frame.test.mjs test/mobile-bridge.test.mjs test/voice-monitor.test.mjs` and `node tools/app-smoke-check.mjs`.
