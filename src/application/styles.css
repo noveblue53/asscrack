@@ -361,6 +361,24 @@ input[type="text"]:focus {
 
 .device-enrollment { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 5px 0; font-size: 12px; }
 
+#login-advanced {
+  margin-top: 8px;
+  text-align: left;
+}
+#login-advanced > summary {
+  cursor: pointer;
+  padding: 4px 2px;
+  font: 600 12px var(--font-ui);
+  color: var(--ink-soft);
+  user-select: none;
+}
+#login-advanced > summary:hover {
+  color: var(--ink);
+}
+#login-advanced[open] > summary {
+  margin-bottom: 8px;
+}
+
 /* Gap A1 and N9: a short note below a box of the login card. It does not stop the login. */
 .login-note { margin: 3px 0 0 13px; font-size: 11.5px; line-height: 1.35; color: var(--ink-soft); }
 .login-note[hidden] { display: none; }
@@ -2124,6 +2142,11 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
   color: var(--ink-soft);
 }
 
+#room-code-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#invite-by-device { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+#invite-by-device:has(> #member-invite-form[hidden]) { display: none; }
+#invite-by-device > summary { cursor: pointer; font: 600 12px var(--font-ui); color: var(--ink-soft); user-select: none; }
+#invite-by-device[open] > summary { margin-bottom: 6px; }
 #member-invite-form p, #room-members-section h2 { margin: 0; }
 #room-members-section h2 { font-size: 13px; }
 #member-invite-form { display: grid; gap: 5px; }

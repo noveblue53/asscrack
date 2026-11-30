@@ -40,7 +40,7 @@ body.compact-transcript #messages > li.note .note-text { grid-column: 2 / -1; gr
 body.compact-transcript #messages > li.note .time { margin-left: 0; }
 
 /* Gap B3: "Send again" below "Only on this computer". */
-#messages li .btn-resend { align-self: flex-start; margin-top: 2px; font-size: 0.8em; }
+#messages li .btn-resend { align-self: flex-start; height: 22px; margin-top: 3px; padding: 0 9px; font-size: 11px; }
 .compact-transcript #messages .btn-resend { grid-column: 3 / -1; justify-self: start; }
 
 /* Gap B1: a peer that went with no bye stays as a grey line for 10 s. */

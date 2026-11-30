@@ -2,7 +2,8 @@
 
 #voice-settings-toggle::before {
   content: '';
-  background-image: url('img/icon-mic-dark.svg');
+  width: 13px;
+  height: 13px;
 }
 
 #voice-settings-toggle[aria-expanded="true"] {
@@ -12,17 +13,17 @@
 
 #voice-settings {
   position: absolute;
-  /* voice-panel.js sets top below the toolbar (the toolbar can wrap). */
-  top: 84px;
-  left: 8px;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 6;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   width: min(380px, calc(100% - 16px));
-  max-height: calc(100% - 100px);
+  max-height: calc(100% - 76px);
   box-sizing: border-box;
-  padding: 8px 12px 10px;
+  padding: 8px 12px;
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -57,9 +58,9 @@
 #voice-settings .vs-section {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
-  padding: 6px 8px 8px;
+  padding: 5px 8px 6px;
   border: 1px solid var(--line-soft);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.6);
@@ -91,7 +92,7 @@
 #voice-settings .vs-device {
   display: flex;
   justify-content: space-between;
-  margin-top: 5px;
+  margin-top: 3px;
   font-weight: 700;
   color: var(--blue-dark);
 }

@@ -25,12 +25,32 @@ body:not(:has(#transfers li)) #transfer-count { display: none; }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.room-actions, .room-menu-actions, #topic-editor {
+.room-actions, #topic-editor {
     display: flex;
     align-items: center;
     gap: 5px;
 }
-.room-menu-actions { flex-wrap: wrap; }
+.room-menu-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+.room-menu-actions button {
+    width: 100%;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12.5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#diag-room-actions { grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
+#diag-room-details { border-top: 1px solid var(--line-soft); padding-top: 6px; }
+#diag-room-details > summary { cursor: pointer; font: 600 12px var(--font-ui); color: var(--ink-soft); user-select: none; }
+#mute-actions { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.room-menu-field { display: grid; gap: 3px; font-size: 12.5px; }
+.room-menu-footer { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.room-menu-footer #leave-room { width: 100%; }
 #channel-select { width: auto; min-width: 5.5em; max-width: min(12em, 27vw); }
 #channel-note { flex-basis: 100%; color: var(--warning); font-size: .8em; }
 #invite-toggle { anchor-name: --invite-button; }
@@ -146,16 +166,29 @@ body.layout-map-docked #peer-details { flex: 0 1 41%; }
 }
 
 #voice-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 5px;
     padding: 6px;
     border-top: 1px solid var(--line);
     background: var(--surface-raised, #eef6fc);
 }
 body.in-voice #voice-controls::before { display: none; }
-#voice-controls button { max-width: 100%; min-width: 0; white-space: normal; }
+#voice-controls button {
+    width: 100%;
+    height: 27px;
+    padding: 0 7px;
+    font-size: 12px;
+    gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#voice-controls :is(#join-voice, #leave-voice, #mark-problem-voice, #voice-error, #ptt-state) { grid-column: 1 / -1; }
+#voice-controls :is(#join-voice, #leave-voice) { height: 30px; font-size: 13px; }
 #voice-controls #leave-voice {
     color: var(--control-ink, #234059);
     text-shadow: none;

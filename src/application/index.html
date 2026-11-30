@@ -76,30 +76,34 @@
           <input type="checkbox" id="allow-legacy"> I trust everyone with this code
         </label>
       </div>
-      <div class="field" id="public-address-field">
-        <label for="public-address" title="Only if you forwarded a port">Public address (optional)</label>
-        <input type="text" id="public-address" placeholder="203.0.113.5:47000" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="field" id="upnp-field">
-        <label class="admission-check" title="Asks your router to forward a port, also when you reopen this room"><input type="checkbox" id="allow-upnp" checked> Open port (UPnP)</label>
-        <p id="upnp-off-note" class="login-note warn-line" hidden>Without UPnP or a public address, only your LAN can join.</p>
-      </div>
-
-      <!-- Saved rooms (milestone 6): only for a keyed room. saved-rooms-ui.js shows and fills these. -->
-      <div class="field save-fields" id="save-room-fields" hidden>
-        <label class="check"><input type="checkbox" id="save-room"> Save room</label>
-        <label class="check"><input type="checkbox" id="keep-history" checked> Keep history</label>
-        <p id="save-off-note" class="login-note warn-line" hidden>Unsaved rooms are gone when you quit.</p>
-      </div>
-
       <!-- renderer.js sets the label for the room type: Create room, Join room or Create LAN room. -->
       <button id="login" type="button">Create room</button>
       <!-- renderer.js moves #status into #statusbar after the login. -->
       <p id="status" role="status"></p>
-      <div class="device-enrollment">
-        <span id="device-id-note" role="status"></span>
-        <button type="button" id="copy-device-id" title="Send it to the room owner to get an invite">Copy device ID</button>
-      </div>
+
+      <details id="login-advanced">
+        <summary>More options</summary>
+        <div class="field" id="public-address-field">
+          <label for="public-address" title="Only if you forwarded a port">Public address (optional)</label>
+          <input type="text" id="public-address" placeholder="203.0.113.5:47000" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field" id="upnp-field">
+          <label class="admission-check" title="Asks your router to forward a port, also when you reopen this room"><input type="checkbox" id="allow-upnp" checked> Open port (UPnP)</label>
+          <p id="upnp-off-note" class="login-note warn-line" hidden>Without UPnP or a public address, only your LAN can join.</p>
+        </div>
+
+        <!-- Saved rooms (milestone 6): only for a keyed room. saved-rooms-ui.js shows and fills these. -->
+        <div class="field save-fields" id="save-room-fields" hidden>
+          <label class="check"><input type="checkbox" id="save-room"> Save room</label>
+          <label class="check"><input type="checkbox" id="keep-history" checked> Keep history</label>
+          <p id="save-off-note" class="login-note warn-line" hidden>Unsaved rooms are gone when you quit.</p>
+        </div>
+
+        <div class="device-enrollment">
+          <span id="device-id-note" role="status"></span>
+          <button type="button" id="copy-device-id" title="Send it to the room owner to get an invite">Copy device ID</button>
+        </div>
+      </details>
 
       <!-- Saved rooms (milestone 6). -->
       <div id="saved-rooms-section" hidden>
@@ -310,7 +314,7 @@
           <button id="mute" type="button" aria-pressed="false" title="Mute (Ctrl+Shift+M)" aria-keyshortcuts="Control+Shift+M">Mute</button>
           <button id="deafen" type="button" aria-pressed="false" title="Deafen (Ctrl+Shift+D)" aria-keyshortcuts="Control+Shift+D" hidden>Deafen</button>
           <span id="ptt-state" role="img" aria-label="Push to talk" hidden></span>
-          <button id="voice-settings-toggle" type="button" aria-expanded="false" aria-controls="voice-settings">Voice settings</button>
+          <button id="voice-settings-toggle" type="button" aria-expanded="false" aria-controls="voice-settings" title="Voice settings" aria-label="Voice settings">Audio</button>
           <button id="soundboard-toggle" type="button" aria-expanded="false" aria-controls="soundboard-panel">Soundboard</button>
           <button id="leave-voice" type="button" hidden>Leave voice</button>
           <!-- P8b, screen-share.js: a share does not need voice. -->
@@ -362,24 +366,12 @@
         </header>
         <section id="room-options" popover="auto" aria-label="Room options">
           <div class="room-menu-actions">
-            <button id="history-toggle" type="button" popovertarget="room-storage" aria-label="History settings for this room" hidden>History</button>
             <button id="topic-edit" type="button" aria-controls="topic-editor" aria-expanded="false" disabled>Edit topic</button>
             <button type="button" id="channel-add" disabled>Create channel</button>
+            <button id="history-toggle" type="button" popovertarget="room-storage" aria-label="History settings for this room" hidden>History</button>
             <button type="button" id="openSharedShelf" aria-haspopup="dialog" aria-controls="shared-shelf">Shared</button>
             <button id="activity-open" type="button" aria-haspopup="dialog" aria-controls="room-activity">Room activity</button>
-            <button id="leave-room" class="btn-danger" type="button" aria-haspopup="dialog" aria-controls="leave-dialog">Leave room…</button>
             <button id="ready-open" type="button" title="Ready check (/ready)">Ready check</button>
-            <button id="wordle-open" type="button" aria-haspopup="dialog" aria-controls="wordle-dialog" title="Daily Wordle (/wordle)">Wordle</button>
-          </div>
-          <!-- Diagnostics (1.0.1, diagnostics-ui.js). -->
-          <div class="room-menu-actions" id="diag-room-actions">
-            <button id="mark-problem" type="button" aria-haspopup="dialog" aria-controls="mark-dialog">Mark a problem…</button>
-            <button id="ask-everyone" type="button">Ask everyone for diagnostics</button>
-          </div>
-          <!-- Message alerts (attention.js): mute the channel that is shown, or the room. -->
-          <div class="room-menu-actions" id="mute-actions">
-            <button id="mute-channel-open" type="button" aria-haspopup="dialog" aria-controls="mute-dialog">Mute channel…</button>
-            <button id="mute-room-open" type="button" aria-haspopup="dialog" aria-controls="mute-dialog">Mute room…</button>
           </div>
           <span id="topic-unavailable" hidden>Can't edit the topic right now.</span>
           <div id="topic-editor" hidden>
@@ -387,9 +379,25 @@
             <button id="topic-save" type="button">Save</button>
             <button id="topic-cancel" type="button">Cancel</button>
           </div>
-          <label>Highlight words
+          <!-- Message alerts (attention.js): mute the channel that is shown, or the room. -->
+          <div class="room-menu-actions" id="mute-actions">
+            <button id="mute-channel-open" type="button" aria-haspopup="dialog" aria-controls="mute-dialog">Mute channel…</button>
+            <button id="mute-room-open" type="button" aria-haspopup="dialog" aria-controls="mute-dialog">Mute room…</button>
+          </div>
+          <label class="room-menu-field">Highlight words
             <input id="highlight-words" type="text" maxlength="512" autocomplete="off" placeholder="pit stop, grid time">
           </label>
+          <!-- Diagnostics (1.0.1, diagnostics-ui.js). -->
+          <details id="diag-room-details">
+            <summary>Troubleshooting</summary>
+            <div class="room-menu-actions" id="diag-room-actions">
+              <button id="mark-problem" type="button" aria-haspopup="dialog" aria-controls="mark-dialog">Mark a problem…</button>
+              <button id="ask-everyone" type="button">Ask everyone for diagnostics</button>
+            </div>
+          </details>
+          <div class="room-menu-footer">
+            <button id="leave-room" class="btn-danger" type="button" aria-haspopup="dialog" aria-controls="leave-dialog">Leave room…</button>
+          </div>
         </section>
         <div id="invite-panel" hidden>
           <p id="room-access-status" class="state-tag role-badge" role="status" hidden></p>
@@ -409,12 +417,15 @@
               <input type="checkbox" id="auto-allow-friends"> Always allow my friends
             </label>
           </div>
-          <form id="member-invite-form" hidden>
-            <label for="member-device-id">Device ID</label>
-            <input type="text" id="member-device-id" maxlength="128" required autocomplete="off" spellcheck="false" placeholder="Paste their device ID">
-            <label class="admission-check" title="Lets this device host and relay for the room"><input type="checkbox" id="member-can-host"> Can host</label>
-            <button type="submit" id="member-invite-create" title="Stay online until they join">Create invite</button>
-          </form>
+          <details id="invite-by-device">
+            <summary>Invite by device ID</summary>
+            <form id="member-invite-form" hidden>
+              <label for="member-device-id">Device ID</label>
+              <input type="text" id="member-device-id" maxlength="128" required autocomplete="off" spellcheck="false" placeholder="Paste their device ID">
+              <label class="admission-check" title="Lets this device host and relay for the room"><input type="checkbox" id="member-can-host"> Can host</label>
+              <button type="submit" id="member-invite-create" title="Stay online until they join">Create invite</button>
+            </form>
+          </details>
           <label id="invite-code-label" for="invite-code">Invite code</label>
           <textarea id="invite-code" rows="3" readonly spellcheck="false"></textarea>
           <div class="invite-buttons">
