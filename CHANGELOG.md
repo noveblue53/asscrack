@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Daily Wordle on-screen keyboard status styling across all themes** (`src/application/wordle.css`, `test/wordle-ui.test.mjs`):
+  - Scoped `.wordle-key.correct`, `.wordle-key.present`, and `.wordle-key.absent` selectors under `#wordle-keyboard` (specificity `(1, 2, 0)`) so they override `:root[data-theme] button` (`(0, 2, 1)`) in `themes.css`, cleared `box-shadow` on marked keys, and set `opacity: 0.55` on absent keys.
+  - Added a regression test in `test/wordle-ui.test.mjs` verifying `renderKeyboard()` status marking, `present` -> `correct` promotion, `reset()` clearing, CSS specificity, and `box-shadow: none`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/wordle-ui.test.mjs` (`6` pass, `0` fail), `npm test` (`1561` tests: `1542` pass, `18` skipped, `1` parallel-load flake in `test/transfer-resume-restart.test.mjs` that passed `7/7` on re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 ## 1.0.13 (2026-11-30): Real NYT Daily Wordle, Mobile PWA desktop-parity UI, network map avatars, and multi-PC UPnP
 
 Release 1.0.13 is the thirteenth update of 1.0.0. A 1.0.0 through 1.0.12 app gets it with the signed update

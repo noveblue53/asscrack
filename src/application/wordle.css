@@ -79,7 +79,7 @@
 }
 
 .wordle-tile.correct,
-.wordle-key.correct,
+#wordle-keyboard .wordle-key.correct,
 .wordle-mini-cell.correct,
 .wordle-card-cell.correct {
   background: #2e7d32;
@@ -88,7 +88,7 @@
 }
 
 .wordle-tile.present,
-.wordle-key.present,
+#wordle-keyboard .wordle-key.present,
 .wordle-mini-cell.present,
 .wordle-card-cell.present {
   background: #b59f3b;
@@ -97,12 +97,20 @@
 }
 
 .wordle-tile.absent,
-.wordle-key.absent,
+#wordle-keyboard .wordle-key.absent,
 .wordle-mini-cell.absent,
 .wordle-card-cell.absent {
   background: color-mix(in srgb, var(--ink) 28%, var(--surface));
   border-color: transparent;
   color: var(--ink);
+}
+
+#wordle-keyboard .wordle-key:is(.correct, .present, .absent) {
+  box-shadow: none;
+}
+
+#wordle-keyboard .wordle-key.absent {
+  opacity: 0.55;
 }
 
 #wordle-status {
