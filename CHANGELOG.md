@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.16 (2026-11-30): Collapsed chat connection notes, network map jiggle fix, and reliability closeout
+
+Release 1.0.16 is the sixteenth update of 1.0.0.
+
 - **Closeout reliability, mobile icon cache, and dev tooling** (`src/application/journal.mjs`, `src/application/mobile-bridge.mjs`, `src/application/preload.cjs`, `src/application/main.js`, `tools/voice-check.mjs`, `test/room-archive-async.test.mjs`, `.github/workflows/ci.yml`):
   - Chained `journal.flush()` onto in-flight async writes so `await flush()` drains lines written mid-flush.
   - Added `Cache-Control: public, max-age=86400` on mobile bridge icon assets (`/logo.svg`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`).
