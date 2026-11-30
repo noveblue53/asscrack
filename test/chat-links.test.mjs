@@ -156,3 +156,126 @@ test('room window: a live line, a quoted line and a highlighted line each get th
     assert.equal([...room.window.menuCore.actionsFor(room.window.roomActions.rowInfo(none))].includes('open-link'), false);
     assert.deepEqual(room.errors, []);
 });
+
+test('parseFormatting tokenizes bold, italic, inline code, fenced code blocks, and spoilers', () => {
+    const core = loadCore();
+    const parse = text => JSON.parse(JSON.stringify(core.parseFormatting(text)));
+
+    assert.deepEqual(parse('**bold** and **** and **unclosed'), [
+        { type: 'bold', children: [{ type: 'text', value: 'bold' }] },
+        { type: 'text', value: ' and **** and **unclosed' }
+    ]);
+
+    assert.deepEqual(parse('*italic* and 2 * 3 * 4 and *unclosed'), [
+        { type: 'italic', children: [{ type: 'text', value: 'italic' }] },
+        { type: 'text', value: ' and 2 * 3 * 4 and *unclosed' }
+    ]);
+
+    assert.deepEqual(parse('`**not bold** *not italic*`'), [
+        { type: 'code', value: '**not bold** *not italic*' }
+    ]);
+
+    assert.deepEqual(parse('```code``` and ```js\nconst x = *1*;\n``` and ```unclosed'), [
+        { type: 'codeblock', value: 'code' },
+        { type: 'text', value: ' and ' },
+        { type: 'codeblock', value: 'const x = *1*;' },
+        { type: 'text', value: ' and ```unclosed' }
+    ]);
+
+    assert.deepEqual(parse('||**secret**||'), [
+        { type: 'spoiler', children: [{ type: 'bold', children: [{ type: 'text', value: 'secret' }] }] }
+    ]);
+});
+
+test('apply renders formatted DOM elements, links inside formatting, and keeps code blocks plain', () => {
+    const { document } = loadDom();
+    const span = document.createElement('span');
+    span.textContent = '**https://example.com/b** *see https://example.com/i* `https://example.com/c` ```\nhttps://example.com/f\n``` ||https://example.com/s||';
+    document.defaultView.chatLinks.apply(span);
+
+    const strong = span.querySelector('strong');
+    assert.ok(strong);
+    assert.equal(strong.querySelector('a.chat-link').getAttribute('href'), 'https://example.com/b');
+
+    const em = span.querySelector('em');
+    assert.ok(em);
+    assert.equal(em.querySelector('a.chat-link').getAttribute('href'), 'https://example.com/i');
+
+    const code = span.querySelector('code.chat-code');
+    assert.ok(code);
+    assert.equal(code.textContent, 'https://example.com/c');
+    assert.equal(code.querySelector('a.chat-link'), null);
+
+    const pre = span.querySelector('pre.chat-codeblock');
+    assert.ok(pre);
+    const blockCode = pre.querySelector('code');
+    assert.ok(blockCode);
+    assert.equal(blockCode.textContent, 'https://example.com/f');
+    assert.equal(pre.querySelector('a.chat-link'), null);
+
+    const spoiler = span.querySelector('span.chat-spoiler');
+    assert.ok(spoiler);
+    assert.equal(spoiler.querySelector('a.chat-link').getAttribute('href'), 'https://example.com/s');
+
+    const shape = JSON.stringify(span.childNodes.map(n => [n.tagName ?? '#text', n.textContent]));
+    document.defaultView.chatLinks.apply(span);
+    assert.equal(JSON.stringify(span.childNodes.map(n => [n.tagName ?? '#text', n.textContent])), shape);
+});
+
+test('spoiler starts masked, reveals on first click, and blocks link open until revealed', async () => {
+    const { document, Event, opened } = loadDom([{ id: 'messages', tag: 'ul' }]);
+    const li = document.createElement('li');
+    li.textContent = '||https://example.com/s||';
+    document.getElementById('messages').append(li);
+    document.defaultView.chatLinks.apply(li);
+
+    const spoiler = li.querySelector('span.chat-spoiler');
+    const link = spoiler.querySelector('a.chat-link');
+    assert.equal(spoiler.classList.contains('revealed'), false);
+    assert.equal(spoiler.getAttribute('aria-expanded'), 'false');
+
+    const first = new Event('click');
+    link.dispatchEvent(first);
+    assert.equal(first.defaultPrevented, true);
+    assert.equal(spoiler.classList.contains('revealed'), true);
+    assert.equal(spoiler.getAttribute('aria-expanded'), 'true');
+    await settle();
+    assert.deepEqual(opened, []);
+
+    const second = new Event('click');
+    link.dispatchEvent(second);
+    assert.equal(second.defaultPrevented, true);
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/s']);
+});
+
+test('apply treats literal HTML inside and outside formatting as plain text', () => {
+    const { document } = loadDom();
+    const span = document.createElement('span');
+    const raw = '<img src=x onerror=alert(1)> **<script>alert(1)</script>** `<b>x</b>` ||<a href="javascript:alert(1)">x</a>||';
+    span.textContent = raw;
+    document.defaultView.chatLinks.apply(span);
+
+    assert.equal(span.querySelectorAll('img, script, b, a').length, 0);
+    assert.equal(span.querySelector('strong').textContent, '<script>alert(1)</script>');
+    assert.equal(span.querySelector('code.chat-code').textContent, '<b>x</b>');
+    assert.equal(span.querySelector('span.chat-spoiler').textContent, '<a href="javascript:alert(1)">x</a>');
+});
+
+test('room window: formatted message renders bold, italic, code, codeblock, spoiler, and links', async () => {
+    const room = await loadRoomWindow();
+    await room.login('alice');
+    const row = room.receive({
+        from: 'bob',
+        text: '**hi** *there* `code` ```\nblock\n``` ||secret|| https://example.com/r',
+        peerId: 'peer-bob',
+        id: 'm-fmt'
+    });
+    assert.equal(row.querySelector('strong').textContent, 'hi');
+    assert.equal(row.querySelector('em').textContent, 'there');
+    assert.equal(row.querySelector('code.chat-code').textContent, 'code');
+    assert.equal(row.querySelector('pre.chat-codeblock').querySelector('code').textContent, 'block');
+    assert.equal(row.querySelector('span.chat-spoiler').textContent, 'secret');
+    assert.equal(row.querySelector('a.chat-link').getAttribute('href'), 'https://example.com/r');
+    assert.deepEqual(room.errors, []);
+});
