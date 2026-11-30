@@ -559,6 +559,15 @@
           </header>
           <canvas id="screen-canvas" width="1280" height="720" aria-label="Shared screen"></canvas>
         </section>
+        <section id="pins-bar" aria-label="Pinned messages" hidden>
+          <div class="pins-head">
+            <button id="pins-toggle" type="button" aria-expanded="false" aria-controls="pins-list">
+              <span id="pins-summary">Pinned messages</span>
+              <span id="pins-count" class="count"></span>
+            </button>
+          </div>
+          <ul id="pins-list" hidden></ul>
+        </section>
         <div id="transcript-body">
           <p id="waiting-peer" role="status" hidden></p>
           <ul id="messages" role="log" tabindex="-1"></ul>
@@ -1115,6 +1124,7 @@
   <div id="member-context-menu" class="context-menu" role="menu" hidden></div>
   <script src="room-membership-ui.js"></script>
   <script src="channels-ui.js"></script>
+  <script src="pins-ui.js"></script>
   <script src="voice-channels-ui.js"></script>
   <script src="typing.js"></script>
   <script src="ready-check-ui.js"></script>

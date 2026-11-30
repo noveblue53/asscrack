@@ -29,6 +29,7 @@ import { createElection } from './election.mjs'
 import { createChannels } from './channels.mjs'
 import { createVoiceChannels, GENERAL_VOICE_CHANNEL } from './voice-channels.mjs'
 import { createRoomTopic } from './room-topic.mjs'
+import { createPins } from './pins.mjs'
 import { createHistory, HISTORY_LIMIT, MAX_MESSAGE_BYTES, historyLines, validHistoryItem } from './history.mjs'
 import { createFileTransfer, FILE_PROTOCOLS, FILE_SWARM_PROTOCOL } from './file-transfer.mjs'
 import { createScreenShare, SCREEN_FANOUT_PROTOCOL, SCREEN_PROTOCOL } from './screen-share.mjs'
@@ -772,6 +773,22 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         },
         changed: value => events.emit('topic', value)
     })
+    const pins = createPins({
+        selfId,
+        host: () => election.host()?.peerId,
+        canManage: peerId => {
+            if (!membership) return true
+            if (peerId === selfId) return membership.canManageMembers()
+            const dev = memberPeers.get(peerId)?.deviceId
+            return Boolean(dev && !membership.revoked(dev) && (dev === membership.ownerId || membership.isAdmin(dev)))
+        },
+        send: (peerId, msg) => sessions.get(peerId)?.send(JSON.stringify(msg)) ?? false,
+        broadcast: msg => {
+            const line = JSON.stringify(msg)
+            for (const session of sessions.values()) session.send(line)
+        },
+        changed: value => events.emit('pins', value)
+    })
     const election = createElection({
         selfId: node.peerId.toString(),
         sendTo: (peerId, line) => { sessions.get(peerId)?.send(line) },
@@ -787,6 +804,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             events.emit('host-changed', info)
             failoverHost(info)
             topic.elected(info)
+            pins.changedHost()
             channels.changedHost()
             // A new host sends the history to each member with a session. A member whose session opened before
             // this election got no history from openSession(). Send after the host announcement.
@@ -1404,6 +1422,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                     else if (control.type === 'friend' && membership && sessions.get(peerId) === session) events.emit('friend', { peerId, deviceId: memberPeers.get(peerId).deviceId, message: control })
                     else if (control.type === 'pm' && membership && sessions.get(peerId) === session) events.emit('pm', { peerId, deviceId: memberPeers.get(peerId).deviceId, message: control })
                     else if (control.type === 'topic' && sessions.get(peerId) === session) topic.handle(peerId, control)
+                    else if (control.type === 'pins' && sessions.get(peerId) === session) pins.handle(peerId, control)
                     else if (control.type === 'history' && sessions.get(peerId) === session) handleHistory(peerId, control)
                     else if (control.type === 'ready' && sessions.get(peerId) === session) ready.handle(peerId, control)
                     else if (control.type === 'poll' && sessions.get(peerId) === session) polls.handle(peerId, control)
@@ -1620,6 +1639,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         election.sessionOpened(peerId)
         if (voiceState.inVoice || peerFull.get(peerId) === true) voiceRelay?.hostChanged()
         topic.sessionOpened(peerId)
+        pins.opened(peerId)
         if (election.isHost()) sendHistoryTo(peerId, session)
         else if (election.host()?.peerId === peerId) sendBackfillTo(peerId, session)
         if (voiceState.inVoice || music.isTunedIn()) session.send(voiceLine())
@@ -1678,6 +1698,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 if (peerRoster.hostId === peerId) setPeerRoster({ hostId: null, members: [] })
                 election.sessionClosed(peerId)
                 topic.sessionClosed(peerId)
+                pins.closed(peerId)
                 channels.closed(peerId)
                 attachments.closed(peerId)
                 shelf.closed(peerId)
@@ -3216,6 +3237,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         voiceRoster: () => structuredClone(peerRoster),
         topic: topic.view,
         setTopic: topic.set,
+        pins: pins.view,
+        pinMessage: pins.pin,
+        unpinMessage: pins.unpin,
         host: () => election.host(),
         isHost: () => election.isHost(),
         history: () => history.list(),

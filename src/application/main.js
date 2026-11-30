@@ -89,7 +89,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'room-media', privileges: {
 } }, { scheme: APP_SCHEME, privileges: APP_PRIVILEGES }, { scheme: MUSIC_SCHEME, privileges: MUSIC_PRIVILEGES }]);
 const EVENTS = ['channels', 'peer-discovered', 'peer-joined', 'peer-left', 'message', 'history', 'voice-state', 'voice-roster', 'host-changed', 'peer-name',
     'file-offer', 'file-retried', 'file-progress', 'file-done', 'file-failed', 'file-refused', 'file-cancelled', 'topology', 'full-node', 'full-node-addrs',
-    'voice-frame', 'connection', 'dial-failed', 'upnp', 'dialback', 'presence', 'topic', 'voice-channels',
+    'voice-frame', 'connection', 'dial-failed', 'upnp', 'dialback', 'presence', 'topic', 'pins', 'voice-channels',
     // P7b: pause and resume of a received file (P7a). The Partial objects have no path.
     'file-paused', 'file-resumed', 'file-restarted', 'file-discarded', 'file-expired', 'file-partials'];
 
@@ -2448,6 +2448,18 @@ handleRoomIpc('asscrack:topic', () => node?.topic() ?? null);
 handleRoomIpc('asscrack:set-topic', (_event, text) => {
     if (!node) throw new Error('Not logged in');
     node.setTopic(text);
+});
+
+handleRoomIpc('asscrack:pins', () => node?.pins() ?? null);
+
+handleRoomIpc('asscrack:pin-message', (_event, entry) => {
+    if (!node) throw new Error('Not logged in');
+    return node.pinMessage(entry);
+});
+
+handleRoomIpc('asscrack:unpin-message', (_event, entry) => {
+    if (!node) throw new Error('Not logged in');
+    return node.unpinMessage(entry);
 });
 
 // Ready check (milestone 9). The node checks the text, the ID and the vote.
