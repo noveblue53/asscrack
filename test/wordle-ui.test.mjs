@@ -27,6 +27,11 @@ const WORDLE_ELS = [
         ] },
         { id: 'wordle-keyboard', tag: 'div' },
         { id: 'wordle-stats', tag: 'div' },
+        { id: 'wordle-board-tabs', tag: 'div', hidden: true, children: [
+            { id: 'wordle-tab-today', tag: 'button', attrs: { 'aria-pressed': 'true' } },
+            { id: 'wordle-tab-yesterday', tag: 'button', attrs: { 'aria-pressed': 'false' } }
+        ] },
+        { id: 'wordle-board-summary', tag: 'div', hidden: true },
         { id: 'wordle-board-empty', tag: 'p' },
         { id: 'wordle-scoreboard', tag: 'ul' }
     ] }
@@ -240,4 +245,70 @@ test('wordle-ui header button opens popout, badge updates, and chat share messag
     card.querySelector('.wordle-card-play').click();
     await settle();
     assert.equal(popoutOpens, 2);
+});
+
+test('wordle-ui renders avatars, group streak, winner badge, summary, and yesterday tab', async () => {
+    const clock = createClock();
+    const HASH = 'a'.repeat(32);
+    const mockView = {
+        day: '2026-11-30',
+        puzzleNumber: 334,
+        selfPlayerId: SELF,
+        status: 'won',
+        guesses: [{ word: 'crane', marks: 'ggggg' }],
+        answer: 'crane',
+        shared: false,
+        shareText: 'Wordle 2026-11-30 1/6\n🟩🟩🟩🟩🟩',
+        stats: { current: 2, best: 3, played: 4, won: 4 },
+        groupStreak: { current: 5, best: 5 },
+        scoreboard: [
+            { playerId: SELF, name: 'Parker', mine: true, status: 'won', guesses: 1, rows: ['ggggg'], streak: 2, best: 3, winner: true, avatarHash: HASH },
+            { playerId: SAM, name: 'Sam', mine: false, status: 'lost', guesses: 6, rows: Array(6).fill('bbbbb'), streak: 0, best: 1, winner: false, avatarHash: null }
+        ],
+        yesterday: {
+            day: '2026-11-29',
+            puzzleNumber: 333,
+            scoreboard: [
+                { playerId: SAM, name: 'Sam', mine: false, status: 'won', guesses: 3, rows: ['bbbbb', 'yybbb', 'ggggg'], streak: 1, best: 1, winner: true, avatarHash: null }
+            ]
+        }
+    };
+
+    const f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => mockView,
+            guessWordle: async () => mockView,
+            markWordleShared: async () => mockView
+        }
+    });
+    await f.login('Parker');
+
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+    assert.equal(f.el('wordle-day').textContent, '#334 · 2026-11-30');
+    assert.match(f.el('wordle-stats').textContent, /5Room/);
+    assert.equal(f.el('wordle-board-summary').textContent, '1/2 solved · avg 1.0');
+    assert.equal(f.el('wordle-board-tabs').hidden, false);
+
+    const rows = f.el('wordle-scoreboard').children;
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].classList.contains('winner'), true);
+    assert.ok(rows[0].querySelector('.wordle-winner-pill'));
+    const img = rows[0].querySelector('img.wordle-score-pic');
+    assert.ok(img);
+    assert.equal(img.src, `avatar/${HASH}`);
+    assert.equal(rows[1].querySelector('img.wordle-score-pic'), null);
+
+    // Switch to Yesterday tab and back to Today.
+    f.el('wordle-tab-yesterday').click();
+    assert.equal(f.el('wordle-tab-yesterday').getAttribute('aria-pressed'), 'true');
+    assert.equal(f.el('wordle-tab-today').getAttribute('aria-pressed'), 'false');
+    assert.equal(f.el('wordle-scoreboard').children.length, 1);
+    assert.equal(f.el('wordle-board-summary').textContent, '1/1 solved · avg 3.0');
+
+    f.el('wordle-tab-today').click();
+    assert.equal(f.el('wordle-tab-today').getAttribute('aria-pressed'), 'true');
+    assert.equal(f.el('wordle-scoreboard').children.length, 2);
 });

@@ -1391,7 +1391,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
-    onLive('wordle', data => { sendToWindow('asscrack:wordle', data); wordlePopout.view(data); });
+    onLive('wordle', data => { const wv = withWordleAvatars(data); sendToWindow('asscrack:wordle', wv); wordlePopout.view(wv); });
     // Room music: the view and the notices (titles: not in the event log), and the frames of the DJ (no decode here).
     onLive('music', data => { sendToWindow('asscrack:music', data); musicPopout.view(data); });
     onLive('music-notice', data => { sendToWindow('asscrack:music-notice', data); musicPopout.notice(data); });
@@ -1812,9 +1812,9 @@ const friendsPopout = attachFriendsPopout({
 handleRoomIpc('asscrack:friends-popout', () => (node ? friendsPopout.open() : false));
 const wordlePopout = attachWordlePopout({
     BrowserWindow, ipc: ipcMain, screen, profile: app.getPath('userData'), assets: __dirname,
-    getState: () => node?.wordleState() ?? null,
-    guess: word => { if (!node) throw new Error('Not logged in'); return node.wordleGuess(word); },
-    markShared: () => { if (!node) throw new Error('Not logged in'); return node.wordleMarkShared(); },
+    getState: () => withWordleAvatars(node?.wordleState() ?? null),
+    guess: word => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleGuess(word)); },
+    markShared: () => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleMarkShared()); },
     copyText: text => { clipboard.writeText(String(text ?? '').slice(0, 8192)); return true; },
     shareToChat: () => { if (!node) return false; sendToWindow('asscrack:wordle-share-request'); return true; },
     icon: path.join(__dirname, 'img', 'app.ico'),
