@@ -1,32 +1,166 @@
 (() => {
-    const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👀', '🤔', '💯', '🚀', '✨', '🙏', '😎', '🫡'];
+    const CATEGORIES = [
+        {
+            id: 'smileys', label: 'Smileys', icon: '😀',
+            items: [
+                ['😀', 'grin happy smile'], ['😂', 'joy laugh cry tears'], ['🤣', 'rofl laugh'], ['😊', 'blush smile warm'],
+                ['😇', 'angel halo'], ['😍', 'heart eyes love'], ['😘', 'kiss love'], ['😋', 'yum tongue'],
+                ['😜', 'wink tongue crazy'], ['🤪', 'zany goofy'], ['😎', 'cool sunglasses'], ['🤓', 'nerd glasses'],
+                ['🤩', 'star eyes wow'], ['🥳', 'party celebrate'], ['😏', 'smirk'], ['😒', 'unamused'],
+                ['🙄', 'eyeroll'], ['🤔', 'think hmm'], ['🤨', 'suspicious raised eyebrow'], ['😐', 'neutral'],
+                ['😑', 'expressionless'], ['😶', 'silent'], ['😬', 'grimace awkward'], ['😌', 'relieved'],
+                ['😴', 'sleep tired'], ['🤤', 'drool'], ['😷', 'mask sick'], ['🤒', 'sick fever'],
+                ['🤢', 'sick green'], ['🤮', 'vomit'], ['🤯', 'mind blown'], ['😳', 'flushed embarrassed'],
+                ['🥺', 'pleading puppy eyes'], ['😢', 'cry sad tear'], ['😭', 'sob cry'], ['😱', 'scream shocked'],
+                ['😤', 'huff angry'], ['😡', 'angry mad'], ['🤬', 'swear curse'], ['😈', 'devil'],
+                ['💀', 'skull dead'], ['🤡', 'clown'], ['👻', 'ghost'], ['👽', 'alien']
+            ]
+        },
+        {
+            id: 'gestures', label: 'Gestures', icon: '👍',
+            items: [
+                ['👍', 'thumbs up yes like'], ['👎', 'thumbs down no dislike'], ['👏', 'clap applause'], ['🙌', 'hooray hands'],
+                ['🤝', 'handshake deal'], ['🙏', 'pray thanks please'], ['👌', 'ok perfect'], ['✌️', 'peace victory'],
+                ['🤞', 'fingers crossed luck'], ['🤟', 'love you'], ['🤘', 'rock on'], ['🤙', 'call me shaka'],
+                ['👋', 'wave hello bye'], ['💪', 'muscle strong'], ['👀', 'eyes look'], ['🧠', 'brain smart'],
+                ['🤦', 'facepalm'], ['🤷', 'shrug idk']
+            ]
+        },
+        {
+            id: 'hearts', label: 'Hearts', icon: '❤️',
+            items: [
+                ['❤️', 'heart love red'], ['🧡', 'orange heart'], ['💛', 'yellow heart'], ['💚', 'green heart'],
+                ['💙', 'blue heart'], ['💜', 'purple heart'], ['🖤', 'black heart'], ['🤍', 'white heart'],
+                ['💔', 'broken heart'], ['💕', 'two hearts'], ['💖', 'sparkling heart'], ['💘', 'cupid heart'],
+                ['💯', '100 hundred perfect'], ['✨', 'sparkles magic'], ['💥', 'boom collision'], ['💢', 'anger'],
+                ['💤', 'zzz sleep'], ['💬', 'speech bubble']
+            ]
+        },
+        {
+            id: 'animals', label: 'Animals', icon: '🐶',
+            items: [
+                ['🐶', 'dog puppy'], ['🐱', 'cat kitty'], ['🐭', 'mouse'], ['🐹', 'hamster'],
+                ['🐰', 'rabbit bunny'], ['🦊', 'fox'], ['🐻', 'bear'], ['🐼', 'panda'],
+                ['🐸', 'frog'], ['🐵', 'monkey'], ['🙈', 'see no evil'], ['🙉', 'hear no evil'],
+                ['🙊', 'speak no evil'], ['🐔', 'chicken'], ['🐧', 'penguin'], ['🦆', 'duck'],
+                ['🦅', 'eagle'], ['🦉', 'owl'], ['🐝', 'bee'], ['🦋', 'butterfly'],
+                ['🐢', 'turtle'], ['🐍', 'snake'], ['🐙', 'octopus'], ['🦈', 'shark']
+            ]
+        },
+        {
+            id: 'food', label: 'Food', icon: '🍕',
+            items: [
+                ['🍕', 'pizza'], ['🍔', 'burger'], ['🍟', 'fries'], ['🌭', 'hotdog'],
+                ['🌮', 'taco'], ['🌯', 'burrito'], ['🍣', 'sushi'], ['🍜', 'ramen noodles'],
+                ['🍩', 'donut'], ['🍪', 'cookie'], ['🎂', 'cake birthday'], ['🍦', 'ice cream'],
+                ['🍎', 'apple'], ['🍌', 'banana'], ['🍓', 'strawberry'], ['🥑', 'avocado'],
+                ['☕', 'coffee'], ['🍺', 'beer'], ['🍻', 'cheers beers'], ['🍷', 'wine']
+            ]
+        },
+        {
+            id: 'activities', label: 'Activities', icon: '🎉',
+            items: [
+                ['🎉', 'party tada'], ['🎊', 'confetti'], ['🎈', 'balloon'], ['🎁', 'gift present'],
+                ['🏆', 'trophy win'], ['🥇', 'gold medal first'], ['🎮', 'game controller'], ['🎲', 'dice'],
+                ['🎵', 'music note'], ['🎶', 'music notes'], ['🎤', 'mic sing'], ['🎧', 'headphones'],
+                ['⚽', 'soccer'], ['🏀', 'basketball'], ['🏈', 'football'], ['⚾', 'baseball']
+            ]
+        },
+        {
+            id: 'objects', label: 'Objects', icon: '🔥',
+            items: [
+                ['🔥', 'fire lit hot'], ['⭐', 'star'], ['🌟', 'glowing star'], ['⚡', 'lightning zap'],
+                ['🌈', 'rainbow'], ['☀️', 'sun'], ['🌙', 'moon'], ['❄️', 'snow cold'],
+                ['🚀', 'rocket launch'], ['✈️', 'plane'], ['🚗', 'car'], ['💡', 'idea lightbulb'],
+                ['🔔', 'bell'], ['📌', 'pin'], ['🔒', 'lock'], ['🔑', 'key'],
+                ['✅', 'check yes'], ['❌', 'cross no'], ['⚠️', 'warning'], ['❓', 'question']
+            ]
+        }
+    ];
+    const ALL_ITEMS = CATEGORIES.flatMap(c => c.items);
     const reactionsByMsg = new Map();
     const picker = document.getElementById('emoji-picker');
     const pickerBtn = document.getElementById('emoji-picker-btn');
     const input = document.getElementById('message-input');
     const messagesEl = document.getElementById('messages');
     let activeTargetMsgId = null;
+    let activeCategory = CATEGORIES[0].id;
+    let searchInput = null;
+    let tabsEl = null;
+    let gridEl = null;
 
-    function buildPicker() {
-        if (!picker || picker.childElementCount > 0) return;
-        for (const emoji of EMOJIS) {
+    function renderGrid(query = '') {
+        if (!gridEl) return;
+        const q = query.trim().toLowerCase();
+        const items = q
+            ? ALL_ITEMS.filter(([, kw]) => kw.includes(q))
+            : (CATEGORIES.find(c => c.id === activeCategory)?.items ?? CATEGORIES[0].items);
+        gridEl.replaceChildren();
+        for (const [emoji, kw] of items) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'emoji-option';
             btn.textContent = emoji;
             btn.setAttribute('aria-label', emoji);
+            btn.title = kw.split(' ')[0];
             btn.addEventListener('click', () => pickEmoji(emoji));
-            picker.appendChild(btn);
+            gridEl.appendChild(btn);
         }
+        if (tabsEl) {
+            for (const tab of tabsEl.children) {
+                tab.classList.toggle('active', !q && tab.dataset.cat === activeCategory);
+                tab.setAttribute('aria-selected', String(!q && tab.dataset.cat === activeCategory));
+            }
+        }
+    }
+
+    function buildPicker() {
+        if (!picker || picker.childElementCount > 0) return;
+        searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.className = 'emoji-search';
+        searchInput.placeholder = 'Search emoji…';
+        searchInput.setAttribute('aria-label', 'Search emoji');
+        searchInput.addEventListener('input', () => renderGrid(searchInput.value));
+
+        tabsEl = document.createElement('div');
+        tabsEl.className = 'emoji-tabs';
+        tabsEl.setAttribute('role', 'tablist');
+        for (const cat of CATEGORIES) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'emoji-tab';
+            tab.dataset.cat = cat.id;
+            tab.textContent = cat.icon;
+            tab.title = cat.label;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-label', cat.label);
+            tab.addEventListener('click', () => {
+                activeCategory = cat.id;
+                if (searchInput) searchInput.value = '';
+                renderGrid('');
+            });
+            tabsEl.appendChild(tab);
+        }
+
+        gridEl = document.createElement('div');
+        gridEl.className = 'emoji-grid';
+        picker.append(searchInput, tabsEl, gridEl);
+        renderGrid('');
     }
 
     function openPicker(msgId = null) {
         if (!picker) return;
         buildPicker();
+        if (searchInput) {
+            searchInput.value = '';
+            renderGrid('');
+        }
         activeTargetMsgId = msgId;
         picker.hidden = false;
         picker.classList.toggle('for-message', Boolean(msgId));
         if (pickerBtn) pickerBtn.setAttribute('aria-expanded', msgId ? 'false' : 'true');
+        searchInput?.focus?.();
     }
 
     function closePicker() {

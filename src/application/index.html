@@ -143,19 +143,14 @@
       <button id="friends-toggle" type="button" aria-expanded="false" aria-controls="friends-panel" hidden>Friends <span id="friends-unread" class="count" hidden></span></button>
       <button id="view-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="view-menu" aria-keyshortcuts="Control+," title="Settings (Ctrl+,)">Settings</button>
       <ul id="view-menu" role="menu" aria-labelledby="view-toggle" hidden>
-        <!-- The Settings menu (layout.js; until 1.0.5 "View"). Each group: <li role="none">, a heading, <ul role="group">.
-             The login screen shows only the lines with no data-room-only attribute (layout.js, gap E5). layout.js hides
-             a group with no visible line. Minimize to tray and Quit are the last lines, after the rule. -->
+        <!-- The Settings menu (layout.js; until 1.0.5 "View"). Top-level appearance items sit above collapsible
+             category submenus (<li role="none" class="view-group"> with a .view-sub-toggle and a hidden .view-sub).
+             The login screen shows only the lines with no data-room-only attribute (layout.js, gap E5). -->
+        <li id="view-theme" role="menuitem" aria-haspopup="dialog" aria-controls="theme-gallery" tabindex="-1">Theme…</li>
+        <li id="view-compact" data-room-only hidden role="menuitemcheckbox" aria-checked="false" tabindex="-1">Compact mode</li>
         <li role="none" class="view-group">
-          <span id="view-head-appearance" class="view-head" aria-hidden="true">Appearance</span>
-          <ul role="group" aria-labelledby="view-head-appearance">
-            <li id="view-theme" role="menuitem" aria-haspopup="dialog" aria-controls="theme-gallery" tabindex="-1">Theme…</li>
-            <li id="view-compact" data-room-only hidden role="menuitemcheckbox" aria-checked="false" tabindex="-1">Compact mode</li>
-          </ul>
-        </li>
-        <li role="none" class="view-group">
-          <span id="view-head-layout" class="view-head" aria-hidden="true">Layout</span>
-          <ul role="group" aria-labelledby="view-head-layout">
+          <li id="view-sub-layout" class="view-sub-toggle" role="menuitem" aria-expanded="false" aria-controls="view-group-layout" tabindex="-1">Layout</li>
+          <ul id="view-group-layout" class="view-sub" role="group" aria-labelledby="view-sub-layout" hidden>
             <li id="view-buddies" data-room-only hidden role="menuitemcheckbox" aria-checked="true" tabindex="-1">Buddies</li>
             <li id="view-buddy-drawer" data-room-only role="menuitem" tabindex="-1" hidden>Open Buddies</li>
             <li id="view-side" data-room-only hidden role="menuitem" tabindex="-1">Move Buddies to the right</li>
@@ -166,23 +161,18 @@
           </ul>
         </li>
         <li role="none" class="view-group">
-          <span id="view-head-chat" class="view-head" aria-hidden="true">Chat</span>
-          <ul role="group" aria-labelledby="view-head-chat">
+          <li id="view-sub-chat" class="view-sub-toggle" role="menuitem" aria-expanded="false" aria-controls="view-group-chat" tabindex="-1">Chat &amp; status</li>
+          <ul id="view-group-chat" class="view-sub" role="group" aria-labelledby="view-sub-chat" hidden>
             <li id="view-previews" data-room-only hidden role="menuitemcheckbox" aria-checked="true" tabindex="-1">Automatic image thumbnails</li>
             <li id="view-clear-previews" data-room-only hidden role="menuitem" tabindex="-1">Clear thumbnail cache</li>
-          </ul>
-        </li>
-        <li role="none" class="view-group">
-          <span id="view-head-status" class="view-head" aria-hidden="true">Status</span>
-          <ul role="group" aria-labelledby="view-head-status">
             <li id="view-availability" data-room-only hidden role="menuitem" aria-haspopup="dialog" aria-controls="availability-dialog" tabindex="-1">Availability…</li>
             <li id="view-avatar" data-room-only hidden role="menuitem" aria-haspopup="dialog" aria-controls="avatar-dialog" tabindex="-1">Profile picture…</li>
             <li id="view-typing" data-room-only hidden role="menuitemcheckbox" aria-checked="false" tabindex="-1">Show when I'm typing</li>
           </ul>
         </li>
         <li role="none" class="view-group">
-          <span id="view-head-sound" class="view-head" aria-hidden="true">Sound &amp; voice</span>
-          <ul role="group" aria-labelledby="view-head-sound">
+          <li id="view-sub-sound" class="view-sub-toggle" role="menuitem" aria-expanded="false" aria-controls="view-group-sound" tabindex="-1">Sound &amp; voice</li>
+          <ul id="view-group-sound" class="view-sub" role="group" aria-labelledby="view-sub-sound" hidden>
             <li id="view-attention" role="menuitem" aria-haspopup="dialog" aria-controls="attention-settings" tabindex="-1">Sound &amp; notifications…</li>
             <li id="view-voice-settings" data-room-only hidden role="menuitem" aria-haspopup="dialog" aria-controls="voice-settings" tabindex="-1">Voice settings…</li>
             <li id="view-voice" data-room-only hidden role="menuitem" tabindex="-1">Voice controls</li>
@@ -190,8 +180,8 @@
           </ul>
         </li>
         <li role="none" class="view-group">
-          <span id="view-head-system" class="view-head" aria-hidden="true">System</span>
-          <ul role="group" aria-labelledby="view-head-system">
+          <li id="view-sub-system" class="view-sub-toggle" role="menuitem" aria-expanded="false" aria-controls="view-group-system" tabindex="-1">System &amp; network</li>
+          <ul id="view-group-system" class="view-sub" role="group" aria-labelledby="view-sub-system" hidden>
             <li id="view-startup" role="menuitem" aria-haspopup="dialog" aria-controls="startup-dialog" tabindex="-1" hidden>Start at sign-in…</li>
             <li id="view-close-idle" data-room-only hidden role="menuitemcheckbox" aria-checked="true" tabindex="-1">Close to tray</li>
             <li id="view-screen-forwarding" data-room-only hidden role="menuitemcheckbox" aria-checked="true" tabindex="-1" title="Relay watched screen shares to other buddies">Forward screen shares</li>
@@ -204,8 +194,8 @@
           </ul>
         </li>
         <li role="none" class="view-group">
-          <span id="view-head-help" class="view-head" aria-hidden="true">Help</span>
-          <ul role="group" aria-labelledby="view-head-help">
+          <li id="view-sub-help" class="view-sub-toggle" role="menuitem" aria-expanded="false" aria-controls="view-group-help" tabindex="-1">Help</li>
+          <ul id="view-group-help" class="view-sub" role="group" aria-labelledby="view-sub-help" hidden>
             <li id="view-shortcuts" role="menuitem" aria-haspopup="dialog" aria-controls="shortcuts-dialog" aria-keyshortcuts="F1" tabindex="-1">Keyboard shortcuts…</li>
             <li id="view-diag" role="menuitem" aria-haspopup="dialog" aria-controls="about-dialog" tabindex="-1">Save diagnostics…</li>
             <li id="view-whats-new" role="menuitem" aria-haspopup="dialog" aria-controls="whats-new-dialog" tabindex="-1">What's new…</li>

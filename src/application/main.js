@@ -1132,8 +1132,9 @@ function saveBoundsSoon() {
     boundsTimer = setTimeout(saveBoundsNow, 500);
 }
 
+let windowFrame = null;
 function createMainWindow() {
-    const frame = createWindowFrame(app.getPath('userData'));
+    const frame = (windowFrame ??= createWindowFrame(app.getPath('userData')));
     const bounds = startBounds();
     mainWindow = new BrowserWindow({
         ...frame.options,
@@ -1161,6 +1162,7 @@ function createMainWindow() {
     frame.attach(mainWindow, ipcMain, ROOM_PAGE);
     voiceMonitor = attachVoiceMonitor({
         room: mainWindow, roomPage: ROOM_PAGE, ipc: ipcMain, BrowserWindow, screen, profile: app.getPath('userData'), assets: __dirname,
+        windowFrame: frame,
         participating: () => !!node && !idlePeer && !quitting && !mainWindow.isDestroyed(),
         restoreRoom: restoreRoomWindow, warn: message => writeLog('WARN', message)
     });
@@ -1720,6 +1722,7 @@ friendLinks.events.on('away', ({ friendId, batch, count }) => {
 friendLinks.events.on('request', event => sendToWindow('asscrack:friend-request', event));
 const friendWindows = attachFriendWindows({
     BrowserWindow, ipc: ipcMain, assets: __dirname, links: friendLinks, icon: path.join(__dirname, 'img', 'app.ico'),
+    windowFrame: () => windowFrame,
     warn: message => writeLog('WARN', message), openLink: value => openCheckedLink(value),
     focused: friendId => attention.read({ kind: 'friend', friendId, id: 'focus' }),
     join: async (friendId, id, leave) => {
@@ -1818,6 +1821,7 @@ friendLinks.events.on('invite', ({ name, room }) => {
 const friendsPopout = attachFriendsPopout({
     BrowserWindow, ipc: ipcMain, screen, profile: app.getPath('userData'), assets: __dirname, links: friendLinks,
     openChat: friendId => friendWindows.open(friendId), icon: path.join(__dirname, 'img', 'app.ico'),
+    windowFrame: () => windowFrame,
     nearBounds: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null),
     warn: message => writeLog('WARN', message)
 });
@@ -1830,6 +1834,7 @@ const wordlePopout = attachWordlePopout({
     copyText: text => { clipboard.writeText(String(text ?? '').slice(0, 8192)); return true; },
     shareToChat: () => { if (!node) return false; sendToWindow('asscrack:wordle-share-request'); return true; },
     icon: path.join(__dirname, 'img', 'app.ico'),
+    windowFrame: () => windowFrame,
     nearBounds: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null),
     warn: message => writeLog('WARN', message)
 });

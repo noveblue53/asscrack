@@ -21,6 +21,7 @@ export function attachWordlePopout({
     copyText,
     shareToChat,
     icon,
+    windowFrame = null,
     nearBounds = () => null,
     warn = () => {}
 }) {
@@ -57,6 +58,7 @@ export function attachWordlePopout({
             return true;
         }
         const bounds = startBounds();
+        const wf = typeof windowFrame === 'function' ? windowFrame() : windowFrame;
         const created = new BrowserWindow({
             x: bounds.x,
             y: bounds.y,
@@ -68,6 +70,7 @@ export function attachWordlePopout({
             show: false,
             autoHideMenuBar: true,
             ...(icon ? { icon } : {}),
+            ...(wf?.options ?? {}),
             webPreferences: {
                 preload: path.join(assets, 'wordle-window-preload.cjs'),
                 nodeIntegration: false,
@@ -77,6 +80,7 @@ export function attachWordlePopout({
         });
         created.removeMenu?.();
         lockDesktopNavigation(created.webContents);
+        wf?.attach(created, ipc, page);
         win = created;
         created.on('page-title-updated', event => event.preventDefault());
         created.once('ready-to-show', () => {

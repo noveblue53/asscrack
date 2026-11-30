@@ -195,7 +195,7 @@ test('the Friends window bridge sends text and a strict boolean on its own chann
         ipcRenderer: { invoke: (...args) => { invoked.push(args); return Promise.resolve(null); },
             on: (channel, fn) => { listeners[channel] = fn; } } };
     vm.runInNewContext(source, { require: name => { assert.equal(name, 'electron'); return electron; }, Promise, String });
-    assert.deepEqual(Object.keys(worlds), ['friends']);
+    assert.deepEqual(Object.keys(worlds).sort(), ['desktopFrame', 'friends']);
     const f = worlds.friends;
     assert.deepEqual(Object.keys(f).sort(), ['list', 'onChanged', 'openChat', 'setName', 'setUpnp', 'unblock']);
     f.list(); f.openChat(7); f.setName(null); f.setUpnp('yes'); f.setUpnp(true); f.unblock({ toString: () => 'd1' });

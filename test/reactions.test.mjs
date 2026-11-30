@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
     createReactions,
     parseReactionLine,
@@ -93,4 +95,16 @@ test('rejects invalid emojis, control characters, and malformed reaction lines',
     assert.equal(reactions.toggle('msg-1', 'bad\x07'), null);
     assert.equal(reactions.handle('peer-a', { type: 'reaction', v: 1, msgId: 'msg-1', emoji: 'x'.repeat(17), on: true }), false);
     assert.deepEqual(reactions.snapshotFor('msg-1'), []);
+});
+
+test('reaction button floats out of bubble flow and emoji picker has search, categories, and no Win10 tofu', () => {
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'application', 'styles.css'), 'utf8');
+    const reactBlock = /#messages\s+button\.btn-react\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    assert.match(reactBlock, /position:\s*absolute\s*;/);
+
+    const ui = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'application', 'reactions-ui.js'), 'utf8');
+    assert.equal(ui.includes('🫡'), false, 'must not include Unicode 14 emoji that renders as tofu on Windows 10');
+    assert.match(ui, /emoji-search/);
+    assert.match(ui, /emoji-tabs/);
+    assert.match(ui, /CATEGORIES/);
 });

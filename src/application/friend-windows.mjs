@@ -22,7 +22,7 @@ export function chatState(links, friendId) {
 // focused(friendId): G7b, the chat window of that friend got the focus (main.js reads its notification).
 // join(friendId, lineId, leave): easy-join, Join of an invite card (main.js). The window gives only the line ID.
 export function attachFriendWindows({ BrowserWindow, ipc, assets, links, warn = () => {}, openLink = async () => false, icon,
-    focused = () => {}, join = async () => ({ result: 'failed' }) }) {
+    windowFrame = null, focused = () => {}, join = async () => ({ result: 'failed' }) }) {
     // I4: the page comes from the app scheme (app-scheme.mjs).
     const page = appPage('friend-chat.html');
     const windows = new Map(); // friendId -> BrowserWindow
@@ -53,13 +53,15 @@ export function attachFriendWindows({ BrowserWindow, ipc, assets, links, warn = 
             old.focus();
             return true;
         }
+        const wf = typeof windowFrame === 'function' ? windowFrame() : windowFrame;
         const win = new BrowserWindow({
             width: 420, height: 520, minWidth: 320, minHeight: 360, title: title(links.friend(friendId).name), show: false,
-            autoHideMenuBar: true, ...(icon ? { icon } : {}),
+            autoHideMenuBar: true, ...(icon ? { icon } : {}), ...(wf?.options ?? {}),
             webPreferences: { preload: path.join(assets, 'friend-chat-preload.cjs'), nodeIntegration: false, sandbox: true, contextIsolation: true }
         });
         win.removeMenu?.();
         lockDesktopNavigation(win.webContents);
+        wf?.attach(win, ipc, page);
         windows.set(friendId, win);
         // The page sets the title "<name> – ASSCRACK" (friend-chat.js). Until then the window has the same title.
         win.on('page-title-updated', (event, value) => { if (!/ – ASSCRACK$/.test(value)) event.preventDefault(); });

@@ -5,9 +5,17 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Voice – ASSCRACK</title>
   <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="window-frame.css">
+  <link rel="stylesheet" href="popout-frame.css">
   <link rel="stylesheet" href="voice-monitor.css">
 </head>
 <body>
+  <header id="titlebar">
+    <span id="window-brand">Voice – ASSCRACK</span>
+    <div id="window-controls" role="group" aria-label="Window controls" hidden>
+      <button type="button" id="window-close" aria-label="Close window" title="Close window"><span aria-hidden="true"></span></button>
+    </div>
+  </header>
   <main>
     <div class="mic-row">
       <strong id="mic" role="status">Connecting…</strong>
@@ -21,6 +29,7 @@
     <div id="speakers" role="status">No one speaking</div>
     <button id="back" type="button">Return to room</button>
   </main>
+  <script src="window-frame.js"></script>
   <script src="voice-monitor.js"></script>
 </body>
 </html>

@@ -38,7 +38,7 @@ const { app, BrowserWindow } = require('electron');
 const page = process.argv.at(-1);
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
-    const w = new BrowserWindow({ show: false, width: 420, height: 520 });
+    const w = new BrowserWindow({ show: false, width: 420, height: 520, frame: false });
     try {
         await w.loadFile(page);
         const result = await w.webContents.executeJavaScript('(' + ${JSON.stringify(measurePage.toString())} + ')()');

@@ -277,6 +277,7 @@ body.compact-transcript #messages > li:not(.file-card) {
 body.compact-transcript #messages > li:not(.file-card) { position: relative; }
 .compact-transcript #messages .btn-quote { grid-column: 4; grid-row: 1; }
 .compact-transcript #messages button.btn-quote, .compact-transcript #messages li.own button.btn-quote { top: 0; right: 2px; left: auto; }
+.compact-transcript #messages button.btn-react, .compact-transcript #messages li.own button.btn-react { top: 0; right: 54px; left: auto; }
 .compact-transcript #messages .local-only-mark { grid-column: 3 / -1; }
 .compact-transcript #messages li.unread-first::before { grid-column: 1 / -1; grid-row: 1; }
 .compact-transcript #messages li.unread-first :is(.time, .from, .text, .btn-quote) { grid-row: 2; }

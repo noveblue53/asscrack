@@ -1,6 +1,6 @@
 /* G7a: the friend chat window (friend-chat.html). The colors are the theme variables of themes.css. */
 :root[data-theme] body { margin: 0; background: var(--surface); color: var(--ink); font: 14px "Segoe UI", sans-serif; }
-main { box-sizing: border-box; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; height: 100vh; padding: 8px 10px; gap: 4px; }
+main { box-sizing: border-box; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; height: 100%; padding: 8px 10px; gap: 4px; }
 /* A hidden item takes no grid row, thus each item names its row. */
 header { grid-row: 1; }
 #older { grid-row: 2; justify-self: center; }
