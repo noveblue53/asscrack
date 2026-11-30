@@ -218,8 +218,27 @@
         return new Date(ms).toLocaleDateString(undefined, DATE_FORMAT);
     }
 
+    const GROUP_MIN = 3;
+
     function isDayRow(row) {
         return Boolean(row?.classList?.contains('note')) && row.dataset?.kind === 'day';
+    }
+
+    function isCollapsibleNote(row) {
+        return Boolean(row?.classList?.contains('note')) && (row.dataset?.kind === 'presence' || row.dataset?.kind === 'link');
+    }
+
+    function isGroupToggle(row) {
+        return Boolean(row?.classList?.contains('note-group-toggle'));
+    }
+
+    function groupLabel(count, firstTime, lastTime, expanded) {
+        if (expanded) return `▾ Hide ${count} connection updates`;
+        const t1 = Number.isFinite(firstTime) && firstTime > 0 ? clock(firstTime) : '';
+        const t2 = Number.isFinite(lastTime) && lastTime > 0 ? clock(lastTime) : '';
+        if (t1 && t2 && t1 !== t2) return `▸ ${count} connection updates · ${t1}–${t2}`;
+        if (t1) return `▸ ${count} connection updates · ${t1}`;
+        return `▸ ${count} connection updates`;
     }
 
     // The time of a row, or null for a row with no time. A day row is not a row with a time for these rules.
@@ -278,7 +297,7 @@
         };
     }
 
-    window.dayRowsCore = Object.freeze({ dayKey, midnight, dayLabel, isDayRow, timeOf, fixBefore, fixAround, beforeRemove });
+    window.dayRowsCore = Object.freeze({ GROUP_MIN, dayKey, midnight, dayLabel, isDayRow, isCollapsibleNote, isGroupToggle, groupLabel, timeOf, fixBefore, fixAround, beforeRemove });
 
     if (typeof document === 'undefined') return;
 
@@ -286,6 +305,7 @@
 
     const messageList = document.getElementById('messages');
     let labelDay = dayKey(Date.now());
+    let restoring = false;
 
     // id: the note ID of a roster note (data-note-id), or nothing. A row that is not a day row shows its time.
     function makeNote(kind, text, time, id = null) {
@@ -332,9 +352,89 @@
         }
     }
 
+    function makeGroupToggle() {
+        const li = document.createElement('li');
+        li.className = 'note-group-toggle';
+        li.dataset.kind = 'note-group';
+        li.dataset.expanded = 'false';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'note-group-btn';
+        btn.setAttribute('aria-expanded', 'false');
+        btn.addEventListener('click', () => {
+            const list = li.parentElement;
+            if (!list) return;
+            const expanded = li.dataset.expanded !== 'true';
+            li.dataset.expanded = expanded ? 'true' : 'false';
+            const rows = Array.from(list.children);
+            const start = rows.indexOf(li) + 1;
+            const run = [];
+            for (let i = start; i < rows.length; i++) {
+                if (!isCollapsibleNote(rows[i])) break;
+                run.push(rows[i]);
+                rows[i].classList.toggle('note-folded', !expanded);
+            }
+            btn.setAttribute('aria-expanded', String(expanded));
+            btn.textContent = groupLabel(run.length, Number(run[0]?.dataset?.time), Number(run.at(-1)?.dataset?.time), expanded);
+        });
+        li.append(btn);
+        return li;
+    }
+
+    // Collapse contiguous runs of 3+ presence/link notes into one expandable toggle row.
+    function collapseRuns(list) {
+        if (!list) return;
+        const rows = Array.from(list.children);
+        const existingByFirst = new Map();
+        const allToggles = [];
+        for (let i = 0; i < rows.length; i++) {
+            if (!isGroupToggle(rows[i])) continue;
+            allToggles.push(rows[i]);
+            for (let j = i + 1; j < rows.length; j++) {
+                if (isGroupToggle(rows[j])) continue;
+                if (isCollapsibleNote(rows[j]) && !existingByFirst.has(rows[j])) existingByFirst.set(rows[j], rows[i]);
+                break;
+            }
+        }
+        const runs = [];
+        let cur = [];
+        for (const row of rows) {
+            if (isGroupToggle(row)) continue;
+            if (isCollapsibleNote(row)) cur.push(row);
+            else {
+                if (cur.length) { runs.push(cur); cur = []; }
+            }
+        }
+        if (cur.length) runs.push(cur);
+
+        const keepToggles = new Set();
+        for (const run of runs) {
+            if (run.length < GROUP_MIN) {
+                for (const row of run) row.classList.remove('note-folded');
+                continue;
+            }
+            const toggle = existingByFirst.get(run[0]) ?? makeGroupToggle();
+            keepToggles.add(toggle);
+            const curRows = Array.from(list.children);
+            const idx = curRows.indexOf(run[0]);
+            if (idx === 0 || curRows[idx - 1] !== toggle) list.insertBefore(toggle, run[0]);
+            const expanded = toggle.dataset.expanded === 'true';
+            const btn = toggle.querySelector('.note-group-btn');
+            if (btn) {
+                btn.setAttribute('aria-expanded', String(expanded));
+                btn.textContent = groupLabel(run.length, Number(run[0].dataset.time), Number(run.at(-1).dataset.time), expanded);
+            }
+            for (const row of run) row.classList.toggle('note-folded', !expanded);
+        }
+        for (const toggle of allToggles) {
+            if (!keepToggles.has(toggle)) toggle.remove();
+        }
+    }
+
     function placed(list, row) {
         checkDay();
         if (list) fixAround(list, row, makeDay);
+        if (list && !restoring) collapseRuns(list);
     }
 
     // A note at the end of the list of a channel (default: general, for presence and link notes). Gap N5 gives the
@@ -359,6 +459,7 @@
         const after = beforeRemove(list, row, makeDay);
         row.remove();
         after();
+        collapseRuns(list);
     }
 
     function generalList() {
@@ -380,22 +481,28 @@
         if (!list || !Array.isArray(notes)) return 0;
         const shown = new Set(Array.from(list.children).map(li => li.dataset?.noteId).filter(Boolean));
         let count = 0;
-        for (const n of notes) {
-            const t = Number(n?.time);
-            if (!n || typeof n.id !== 'string' || shown.has(n.id) || !Number.isFinite(t)) continue;
-            if (n.kind !== 'presence' && n.kind !== 'link') continue;
-            shown.add(n.id);
-            const item = makeNote(n.kind, String(n.text ?? ''), t, n.id);
-            const rows = Array.from(list.children);
-            const i = rows.findIndex(li => Number(li.dataset?.time) > t);
-            list.insertBefore(item, i < 0 ? null : rows[i]);
-            placed(list, item);
-            count++;
+        restoring = true;
+        try {
+            for (const n of notes) {
+                const t = Number(n?.time);
+                if (!n || typeof n.id !== 'string' || shown.has(n.id) || !Number.isFinite(t)) continue;
+                if (n.kind !== 'presence' && n.kind !== 'link') continue;
+                shown.add(n.id);
+                const item = makeNote(n.kind, String(n.text ?? ''), t, n.id);
+                const rows = Array.from(list.children);
+                const i = rows.findIndex(li => Number(li.dataset?.time) > t);
+                list.insertBefore(item, i < 0 ? null : rows[i]);
+                placed(list, item);
+                count++;
+            }
+        } finally {
+            restoring = false;
         }
+        collapseRuns(list);
         return count;
     }
 
-    window.transcriptNotes = Object.freeze({ append, placed, remove, removeNote, restore, checkDay, makeNote });
+    window.transcriptNotes = Object.freeze({ append, placed, remove, removeNote, restore, checkDay, makeNote, collapseRuns });
     // Each minute: a new local day writes the labels again ("Today" becomes "Yesterday").
     setInterval(checkDay, 60 * 1000);
 })();
