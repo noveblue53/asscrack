@@ -36,10 +36,11 @@
     const COLOR_RE = /^nc[0-7]$/;
     const AVATAR_HASH_RE = /^[0-9a-f]{64}$/;
     const DRAG_THRESHOLD = 4;
-    const SPRING_K = 140;
-    const DAMPING = 10;
+    const SPRING_K = 160;
+    const DAMPING = 16;
     const BUMP_DIST = NODE_R * 2.8;
-    const MAX_THROW_SPEED = 180;
+    const MAX_JIGGLE_SPEED = 110;
+    const MAX_RELEASE_SPEED = 70;
 
     const container = document.getElementById('node-map');
     const legend = document.getElementById('map-legend');
@@ -755,6 +756,15 @@
         };
     }
 
+    function clampSpeed(node, maxSpeed) {
+        const speed = Math.hypot(node.vx, node.vy);
+        if (speed > maxSpeed && speed > 0) {
+            const scale = maxSpeed / speed;
+            node.vx *= scale;
+            node.vy *= scale;
+        }
+    }
+
     function moveDrag(e) {
         if (!drag || e.pointerId !== drag.pointerId) return;
         const clientX = e.clientX ?? 0;
@@ -772,8 +782,10 @@
         const clamped = clampPosition(pt.x + drag.offsetX, pt.y + drag.offsetY);
         const now = nowMs();
         const dt = Math.max(0.008, Math.min(0.05, (now - drag.lastAt) / 1000));
-        const rawVx = (clamped.x - drag.lastX) / dt;
-        const rawVy = (clamped.y - drag.lastY) / dt;
+        const moveDx = clamped.x - drag.lastX;
+        const moveDy = clamped.y - drag.lastY;
+        const rawVx = moveDx / dt;
+        const rawVy = moveDy / dt;
         drag.vx = drag.vx * 0.5 + rawVx * 0.5;
         drag.vy = drag.vy * 0.5 + rawVy * 0.5;
         drag.lastX = clamped.x;
@@ -790,11 +802,12 @@
         placeLabel(drag.node, clamped.y < h / 2 - 12);
 
         if (!noMotion()) {
-            const impulseX = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, drag.vx * 0.18));
-            const impulseY = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, drag.vy * 0.18));
+            const impulseX = moveDx * 2.2;
+            const impulseY = moveDy * 2.2;
             for (const neighbor of connectedNeighbors(drag.node.id)) {
                 neighbor.vx += impulseX;
                 neighbor.vy += impulseY;
+                clampSpeed(neighbor, MAX_JIGGLE_SPEED);
             }
             for (const other of nodes.values()) {
                 if (other === drag.node) continue;
@@ -802,9 +815,10 @@
                 const dy = other.y - clamped.y;
                 const dist = Math.hypot(dx, dy);
                 if (dist > 0 && dist < BUMP_DIST) {
-                    const push = ((BUMP_DIST - dist) / BUMP_DIST) * 60;
+                    const push = ((BUMP_DIST - dist) / BUMP_DIST) * 900 * dt;
                     other.vx += (dx / dist) * push;
                     other.vy += (dy / dist) * push;
+                    clampSpeed(other, MAX_JIGGLE_SPEED);
                 }
             }
         }
@@ -829,8 +843,9 @@
         current.node.toX = clamped.x;
         current.node.toY = clamped.y;
         if (!noMotion()) {
-            current.node.vx = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, current.vx * 0.35));
-            current.node.vy = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, current.vy * 0.35));
+            current.node.vx = current.vx * 0.12;
+            current.node.vy = current.vy * 0.12;
+            clampSpeed(current.node, MAX_RELEASE_SPEED);
             startPhysics();
         } else {
             current.node.vx = 0;

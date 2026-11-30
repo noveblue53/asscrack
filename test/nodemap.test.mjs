@@ -448,3 +448,70 @@ test('map nodes can be dragged to rearrange, jiggle connected neighbors, keep cl
     assert.equal(rafFn, null)
     assert.equal(nodeB.getAttribute('transform'), origBTransform)
 })
+
+test('rapid high-rate pointermove dragging keeps connected neighbor jiggle bounded and settles cleanly', () => {
+    const { document, window, Event } = createDom([{ id: 'node-map' }, { id: 'map-legend', children:
+        ['relay', 'direct', 'relayed', 'unknown', 'full', 'voice', 'speaking', 'file'].map(key => ({ id: key })) }])
+    const legend = document.getElementById('map-legend')
+    for (const key of legend.children) key.dataset.legend = key.id
+    document.createElementNS = (_, name) => document.createElement(name)
+    window.matchMedia = () => ({ matches: false, addEventListener() {} })
+    class ResizeObserver { observe() {} }
+
+    let now = 1000
+    let rafFn = null
+
+    const source = readFileSync(new URL('../src/application/nodemap.js', import.meta.url), 'utf8')
+    runInNewContext(source, {
+        document,
+        window,
+        ResizeObserver,
+        performance: { now: () => now },
+        setTimeout: () => 1,
+        clearTimeout() {},
+        requestAnimationFrame(fn) { rafFn = fn; return 77 },
+        cancelAnimationFrame(id) { if (id === 77) rafFn = null }
+    })
+
+    window.nodeMap.update({
+        self: 'a', host: 'a',
+        nodes: [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }, { id: 'c', name: 'Cara' }],
+        links: { a: ['b', 'c'] }
+    })
+
+    const parsePos = transform => {
+        const match = /translate\(([-\d.]+)[,\s]+([-\d.]+)\)/.exec(transform || '')
+        assert.ok(match, `expected translate() transform, got ${transform}`)
+        return { x: Number(match[1]), y: Number(match[2]) }
+    }
+
+    const svg = document.querySelector('svg')
+    const nodeA = document.querySelector('[data-node="a"]')
+    const nodeB = document.querySelector('[data-node="b"]')
+    const homeA = parsePos(nodeA.getAttribute('transform'))
+
+    let clientX = 10
+    const clientY = 10
+    nodeB.dispatchEvent(new Event('pointerdown', { button: 0, pointerId: 1, clientX, clientY }))
+    for (let i = 0; i < 30; i++) {
+        now += 4
+        clientX += 5
+        svg.dispatchEvent(new Event('pointermove', { pointerId: 1, clientX, clientY }))
+    }
+    svg.dispatchEvent(new Event('pointerup', { button: 0, pointerId: 1, clientX, clientY }))
+
+    let peakDisplacement = 0
+    for (let i = 0; i < 120 && rafFn !== null; i++) {
+        now += 16
+        const fn = rafFn
+        rafFn = null
+        fn(now)
+        const posA = parsePos(nodeA.getAttribute('transform'))
+        const dist = Math.hypot(posA.x - homeA.x, posA.y - homeA.y)
+        if (dist > peakDisplacement) peakDisplacement = dist
+    }
+
+    assert.ok(peakDisplacement > 0.5, `expected visible jiggle (> 0.5 px), got ${peakDisplacement}`)
+    assert.ok(peakDisplacement <= 15, `expected bounded jiggle (<= 15 px), got ${peakDisplacement}`)
+    assert.equal(rafFn, null, 'physics should settle and stop RAF')
+})

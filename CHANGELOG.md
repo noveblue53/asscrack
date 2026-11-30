@@ -12,6 +12,10 @@ Each result has one of these labels:
 - **Collapsed transcript connection notes** (`src/application/transcript-notes.js`, `src/application/transcript-notes.css`, `test/transcript-notes.test.mjs`):
   - Collapsed consecutive runs of 3 or more `presence`/`link` notes (join, leave, reconnect, connection lost) into a single expandable summary pill (`▸ N connection updates · HH:MM–HH:MM`) while keeping 1–2 notes, day dividers, and chat messages separate.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/transcript-notes.test.mjs test/presence-lines.test.mjs test/room-link-window.test.mjs` and `npm test`; live Electron check via CDP.
+- **Bounded, polling-rate-independent network map spring jiggle** (`src/application/nodemap.js`, `test/nodemap.test.mjs`):
+  - Replaced velocity-based neighbor tug impulses with displacement-scaled impulses (`moveDx * 2.2`, `moveDy * 2.2`), scaled bump pushes by `dt`, tightened spring constants (`SPRING_K = 160`, `DAMPING = 16`), added `clampSpeed` (`MAX_JIGGLE_SPEED = 110`, `MAX_RELEASE_SPEED = 70`), and softened drop release velocity (`0.12x`) so high-polling-rate mice keep connected neighbor jiggle subtle and bounded.
+  - Added a failing-first rapid high-rate `pointermove` test in `test/nodemap.test.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/nodemap.test.mjs` (`8` pass, `0` fail), `npm test` (`1561` tests: `1542` pass, `18` skipped, `1` parallel-load timing fail in `test/transfer-resume-restart.test.mjs` that passed `7/7` on re-run), and isolated Electron smoke start (`alive=True`, `0` stdout/stderr errors).
 
 ## 1.0.15 (2026-11-30): Desktop UI simplification, polish, soundboard fix, and mobile message indicator
 
