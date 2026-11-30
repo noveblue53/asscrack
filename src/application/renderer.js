@@ -171,6 +171,7 @@ function setMessageDeleted(item) {
     const bubble = item.querySelector('.bubble-text');
     if (!bubble) return;
     bubble.querySelector('.edited-tag')?.remove();
+    bubble.querySelector('.via-mobile-tag')?.remove();
     bubble.querySelector('.btn-quote')?.remove();
     bubble.querySelector('.edit-input')?.remove();
     const textSpan = bubble.querySelector('.text');
@@ -216,7 +217,16 @@ function makeMessageItem(from, text, time, own = false, id = null, peerId = null
     item.append(fromSpan, bubble);
     item.dataset.time = String(Number(time) || 0);
     if (meta?.deleted) setMessageDeleted(item);
-    else if (meta?.edited) setMessageEdited(item, true);
+    else {
+        if (meta?.via === 'mobile') {
+            const viaTag = document.createElement('span');
+            viaTag.className = 'via-mobile-tag';
+            viaTag.textContent = 'mobile';
+            viaTag.title = 'Sent from mobile';
+            bubble.insertBefore(viaTag, timeSpan);
+        }
+        if (meta?.edited) setMessageEdited(item, true);
+    }
     return item;
 }
 
@@ -683,14 +693,16 @@ window.asscrack.onPeerName(data => {
 window.asscrack.onMobileMessageSent?.(data => {
     if (!data) return;
     const state = window.reading.beforeChange();
-    addMessage(data.from || ownName, data.text, data.time ?? Date.now(), true, data.id ?? null, data.peerId ?? selfId ?? topologySelf, data.channelId ?? 'general', data.attachment);
+    addMessage(data.from || ownName, data.text, data.time ?? Date.now(), true, data.id ?? null, data.peerId ?? selfId ?? topologySelf, data.channelId ?? 'general', data.attachment,
+        { via: data.via });
     window.reading.afterChange(state);
 });
 window.asscrack.onMessage(data => {
     const item = peerItems.get(data.peerId);
     if (item && data.from) setPeerName(item, data.from);
     const state = window.reading.beforeChange();
-    const line = addMessage(data.from, data.text, data.time, false, data.id, data.peerId, data.channelId, data.attachment);
+    const line = addMessage(data.from, data.text, data.time, false, data.id, data.peerId, data.channelId, data.attachment,
+        { via: data.via });
     applyMark(line, data.mark);
     if (line && !window.idlePeer?.isIdle()) {
         window.roomAttention?.mention(data);
@@ -730,7 +742,7 @@ window.asscrack.onHistory(data => {
     for (const line of lines) {
         // M1 (P10a): a line of a device that this computer does not know is never an own line, and it gets a mark.
         const item = insertMessage(line.from, line.text, line.time, line.id, line.unverified === true ? false : null, line.channelId, line.attachment,
-            { edited: line.edited === true, deleted: line.deleted === true });
+            { edited: line.edited === true, deleted: line.deleted === true, via: line.via });
         if (!item) continue;
         added++;
         if (line.unverified === true) markUnverified(item);

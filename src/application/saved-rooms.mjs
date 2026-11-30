@@ -323,7 +323,8 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
     function recordSend(record) {
         if (!record || !(record.accepted >= 1)) return { saved: false, saveError: null };
         return add({ id: record.id, from: record.from, text: record.text, time: record.time, own: true,
-            source: 'send', peerId: null, channelId: record.channelId, attachment: record.attachment });
+            source: 'send', peerId: null, channelId: record.channelId, attachment: record.attachment,
+            via: record.via === 'mobile' ? 'mobile' : null });
     }
 
     function recordEdit(id, text, peerId) {
@@ -349,7 +350,8 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
         node.events.on('live', data => {
             if (!data || node !== attachedNode) return;
             const r = add({ id: data.id, from: data.from, text: data.text, time: data.time, own: false,
-                source: 'live', peerId: data.peerId ?? null, channelId: data.channelId, attachment: data.attachment });
+                source: 'live', peerId: data.peerId ?? null, channelId: data.channelId, attachment: data.attachment,
+                via: data.via === 'mobile' ? 'mobile' : null });
             if (r.saved) emit('line-saved', { id: data.id });
             else if (r.saveError) emit('save-failed', { id: data.id, reason: r.saveError });
         });

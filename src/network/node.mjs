@@ -189,6 +189,7 @@ ${time}
 ${text}`).digest('hex')
     const record = { id, from, text, time }
     if (value.attachment) record.attachment = value.attachment
+    if (value.via === 'mobile') record.via = 'mobile'
     return validHistoryItem(record) ? record : null
 }
 
@@ -662,10 +663,11 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             const messages = control.messages
                 .filter(m => validHistoryItem(m) && (!m.channelId || (channels.capable(peerId) && channels.known(m.channelId))) &&
                     (!membership || deviceOfMessage(m.id) === peerDevice))
-                .map(({ id, text, time, channelId, attachment }) => ({
+                .map(({ id, text, time, channelId, attachment, via }) => ({
                     id, from, text, time,
                     ...(channelId ? { channelId } : {}),
-                    ...(attachment ? { attachment } : {})
+                    ...(attachment ? { attachment } : {}),
+                    ...(via === 'mobile' ? { via: 'mobile' } : {})
                 }))
                 .filter(m => !history.has(m.id))
             if (!messages.length) return
@@ -674,7 +676,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return
         }
         const messages = control.messages.filter(m => validHistoryItem(m) && (!m.channelId || (channels.capable(peerId) && channels.known(m.channelId))))
-            .map(({ id, from, text, time, channelId, attachment }) => ({ id, from, text, time, ...(channelId ? { channelId } : {}), ...(attachment ? { attachment } : {}) }))
+            .map(({ id, from, text, time, channelId, attachment, via }) => ({ id, from, text, time, ...(channelId ? { channelId } : {}), ...(attachment ? { attachment } : {}), ...(via === 'mobile' ? { via: 'mobile' } : {}) }))
             .map(checkedHistoryItem).filter(Boolean)
         if (election.host()?.peerId === peerId) {
             applyHistory(messages)
@@ -1440,10 +1442,10 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                     else if (control.type === 'channel-post' && sessions.get(peerId) === session && channels.capable(peerId) &&
                         control.v === 1 && channels.known(control.message?.channelId) && validHistoryItem(control.message) &&
                         memberMessageId(peerId, control.message.id)) {
-                        const { id, text, time, channelId } = control.message
+                        const { id, text, time, channelId, via } = control.message
                         rememberSender(id, peerId)
                         const record = attachments.remember({ peerId, id, from: memberName(peerId), text, time, channelId,
-                            attachment: control.message.attachment }, peerId)
+                            attachment: control.message.attachment, ...(via === 'mobile' ? { via: 'mobile' } : {}) }, peerId)
                         if (history.add(record)) events.emit('message', record)
                         events.emit('live', record)
                         failoverChat()
@@ -3019,10 +3021,11 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     // accepted is the number of sessions that accepted the line. The wire line has no accepted field.
     // A line that no session accepted stays local: it does not go in the history, thus no host replay sends it
     // (milestone 6, plan section 6 part 2).
-    function sendRecord(text, channelId = 'general', attachment = null) {
+    function sendRecord(text, channelId = 'general', attachment = null, options = null) {
         if (membership?.revoked(membership.id)) throw new Error('This device has been removed from the room')
         const id = randomUUID()
         const message = { id: membership ? `${membership.id}.${id}` : id, from: senderName, text, time: Date.now() }
+        if (options?.via === 'mobile') message.via = 'mobile'
         if (typeof text !== 'string') throw new TypeError('Message text must be a string')
         if (!validHistoryItem(message)) throw new RangeError(`Message and sender name exceed ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
         const named = channelId !== 'general'

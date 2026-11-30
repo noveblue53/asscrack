@@ -147,7 +147,7 @@ export function createAttachments({ self, sessions, connections, files, events, 
             send(peer, 'status', { id, available, stamp })
         }
     }
-    async function post(filePath, caption, channelId = 'general', displayName) {
+    async function post(filePath, caption, channelId = 'general', displayName, options = null) {
         const kind = mediaKind(displayName ?? filePath)
         if (!kind || typeof caption !== 'string') throw new Error('Unsupported media or invalid caption')
         if (sources.size >= MAX_SOURCES) throw new Error('Too many current attachment offers')
@@ -158,7 +158,7 @@ export function createAttachments({ self, sessions, connections, files, events, 
         const descriptor = normalizeAttachment({ ...prepared, id: randomUUID(), source: self, expires: Date.now() + ATTACHMENT_LIFETIME, kind })
         if (!descriptor) throw new Error('Invalid attachment')
         const fallback = [caption.trim(), descriptor.name + ' (' + descriptor.size + ' bytes)'].filter(Boolean).join('\n')
-        const message = sendRecord(fallback, channelId, descriptor)
+        const message = sendRecord(fallback, channelId, descriptor, options)
         const recipients = [...sessions.keys()].filter(peer => canPost(channelId, peer))
         const offer = files.publishOffer(prepared, recipients, descriptor.id, descriptor.id)
         if (offer.peers || message.accepted) {

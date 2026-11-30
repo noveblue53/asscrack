@@ -2641,7 +2641,9 @@ body.layout-dragging #buddy-panel {
 #messages li.pin-flash {
   outline: 2px solid var(--blue);
   outline-offset: -2px;
-.edited-tag {
+}
+.edited-tag,
+.via-mobile-tag {
     margin-left: 6px;
     font-size: 0.78em;
     opacity: 0.65;

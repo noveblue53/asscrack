@@ -638,6 +638,13 @@ select:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.msg-via {
+  flex: none;
+  font: 10.5px var(--font-small);
+  color: var(--ink-soft);
+  opacity: 0.85;
+}
+
 .msg-time {
   flex: none;
   font: 10.5px var(--font-small);

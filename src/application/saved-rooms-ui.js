@@ -327,7 +327,8 @@
         // Note rows (transcript-notes.js) do not count: a list with only note rows is empty.
         const empty = !hasContentRows(messageList);
         const insertPage = () => {
-            for (const line of fresh) insertMessage(line.from, line.text, line.time, line.id, line.own === true, line.channelId, line.attachment);
+            for (const line of fresh) insertMessage(line.from, line.text, line.time, line.id, line.own === true, line.channelId, line.attachment,
+                { edited: line.edited === true, deleted: line.deleted === true, via: line.via });
             window.transcriptNotes?.restore(notes);
         };
         const visible = !window.roomChannels || window.roomChannels.isViewing(channelId);
@@ -362,7 +363,8 @@
             if (roomId !== openRoomId) return;
             for (const line of lines) if (line.id) savedMessageIds.add(String(line.id));
             const insertPage = () => {
-                for (const line of lines) insertMessage(line.from, line.text, line.time, line.id, line.own === true, line.channelId, line.attachment);
+                for (const line of lines) insertMessage(line.from, line.text, line.time, line.id, line.own === true, line.channelId, line.attachment,
+                    { edited: line.edited === true, deleted: line.deleted === true, via: line.via });
                 window.transcriptNotes?.restore(notes);
             };
             if (!window.roomChannels || window.roomChannels.isViewing(channelId)) window.reading.keepPosition(insertPage);
@@ -475,7 +477,7 @@
             for (const line of lines ?? []) {
                 if (line.id) savedMessageIds.add(String(line.id));
                 addMessage(line.from, line.text, line.time, line.own === true, line.id, line.peerId ?? null, line.channelId, line.attachment,
-                    { edited: line.edited === true, deleted: line.deleted === true });
+                    { edited: line.edited === true, deleted: line.deleted === true, via: line.via });
             }
             window.transcriptNotes?.restore(notes);
             if (lines) {

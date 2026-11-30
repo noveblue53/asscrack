@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile bridge message indicator** (`src/network/history.mjs`, `src/network/node.mjs`, `src/network/attachment.mjs`, `src/application/room-archive.mjs`, `src/application/saved-rooms.mjs`, `src/application/main.js`, `src/application/renderer.js`, `src/application/saved-rooms-ui.js`, `src/application/styles.css`, `src/mobile/app.js`, `src/mobile/styles.css`, `test/mobile-via.test.mjs`):
+  - Added an optional `via: 'mobile'` field on messages sent through the mobile bridge (`sendMessage`, `sendAttachment`, `shareWordle`), preserved in P2P chat/history replay and persisted in `message_state.via`.
+  - Rendered a compact `mobile` tag next to the timestamp on desktop and mobile messages sent via the mobile bridge while keeping desktop messages unmarked.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-via.test.mjs test/history.test.mjs test/room-archive.test.mjs test/mobile-bridge.test.mjs test/mobile-client.test.mjs` (`73` pass, `0` fail); `npm test` (`1589` pass, `0` fail, `18` skipped); one Electron app start with fresh `--profile` and fake `APPDATA` (`0` errors).
+
 ## 1.0.14 (2026-11-30): Opt-in room jukebox, chat reactions/edits/pins/polls, voice soundboard, Wordle polish, and Mobile PWA parity
 
 Release 1.0.14 is the fourteenth update of 1.0.0. A 1.0.0 through 1.0.13 app gets it with the signed update

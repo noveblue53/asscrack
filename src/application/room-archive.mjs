@@ -125,10 +125,10 @@ CREATE TRIGGER IF NOT EXISTS remove_channel_attachment AFTER DELETE ON channel_m
   DELETE FROM message_state WHERE room_id=OLD.room_id AND msg_id=OLD.msg_id;
 END;
 CREATE TABLE IF NOT EXISTS message_state(room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
-  msg_id TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+  msg_id TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, via TEXT,
   PRIMARY KEY(room_id, msg_id));
 CREATE VIEW IF NOT EXISTS archived_messages AS
-  SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted
+  SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted, s.via AS via
   FROM public_messages p
   LEFT JOIN message_attachments a USING(room_id,msg_id)
   LEFT JOIN message_state s USING(room_id,msg_id);
@@ -206,6 +206,7 @@ function mapRow(r) {
     peerId: r.peer_id, ...(r.channel_id ? { channelId: r.channel_id } : {}),
     ...(r.edited === 1 ? { edited: true } : {}),
     ...(r.deleted === 1 ? { deleted: true } : {}),
+    ...(r.via === 'mobile' ? { via: 'mobile' } : {}),
     ...readAttachment(r.descriptor),
   };
 }
@@ -503,9 +504,13 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         if (!roomColumns.some(column => column.name === 'admission')) {
           handle.exec("ALTER TABLE rooms ADD COLUMN admission TEXT NOT NULL DEFAULT 'legacy'");
         }
+        const stateColumns = handle.pragma('table_info(message_state)');
+        if (!stateColumns.some(column => column.name === 'via')) {
+          handle.exec('ALTER TABLE message_state ADD COLUMN via TEXT');
+        }
         handle.exec(`DROP VIEW IF EXISTS archived_messages;
           CREATE VIEW archived_messages AS
-            SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted
+            SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted, s.via AS via
             FROM public_messages p
             LEFT JOIN message_attachments a USING(room_id,msg_id)
             LEFT JOIN message_state s USING(room_id,msg_id);`);
@@ -851,7 +856,7 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         return true;
       })();
     },
-    addMessage(roomId, { id, from = null, text, time, own = false, source, peerId = null, channelId = null, attachment = null }) {
+    addMessage(roomId, { id, from = null, text, time, own = false, source, peerId = null, channelId = null, attachment = null, via = null }) {
       const d = need();
       if (source !== 'send' && source !== 'live') throw new Error(`addMessage: bad source ${source}`);
       const body = String(text);
@@ -880,6 +885,10 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
           if (descriptor) {
             d.prepare('INSERT INTO message_attachments(room_id,msg_id,descriptor) VALUES(?,?,?)')
               .run(roomId, String(id), descriptor);
+          }
+          if (via === 'mobile') {
+            d.prepare(`INSERT INTO message_state(room_id, msg_id, via) VALUES(?, ?, 'mobile')
+              ON CONFLICT(room_id, msg_id) DO UPDATE SET via='mobile'`).run(roomId, String(id));
           }
           // Prune the oldest rows by (time, msg_id) until the room is in the limits.
           let rows = u.rows + 1;
@@ -952,17 +961,18 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
     replayMessages(roomId) {
       // Only the public live/send rows in the v2 archive can go on the wire. Read newest first so an
       // older installation's non-shareable record cannot displace one of the newest eligible 200.
-      const rows = need().prepare(`SELECT msg_id AS id, sender AS "from", body AS text, time, channel_id AS channelId, descriptor, edited, deleted
+      const rows = need().prepare(`SELECT msg_id AS id, sender AS "from", body AS text, time, channel_id AS channelId, descriptor, edited, deleted, via
         FROM archived_messages WHERE room_id = ? AND ((source = 'live' AND own = 0) OR (source = 'send' AND own = 1))
         ORDER BY time DESC, msg_id DESC`).iterate(roomId);
       const messages = [];
-      for (const { descriptor, edited, deleted, ...row } of rows) {
+      for (const { descriptor, edited, deleted, via, ...row } of rows) {
         if (deleted === 1) {
           row.deleted = true;
           row.text = '';
         } else {
           Object.assign(row, readAttachment(descriptor));
           if (edited === 1) row.edited = true;
+          if (via === 'mobile') row.via = 'mobile';
         }
         if (row.channelId === null) delete row.channelId;
         if (validHistoryItem(row)) messages.push(row);

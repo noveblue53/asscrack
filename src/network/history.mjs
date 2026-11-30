@@ -12,6 +12,7 @@ export function validHistoryItem(m) {
         (m.channelId === undefined || validChannelId(m.channelId)) && Buffer.byteLength(m.id) <= MAX_ID_BYTES && typeof m.from === 'string' && typeof m.text === 'string' &&
         Buffer.byteLength(m.from) + Buffer.byteLength(m.text) <= MAX_MESSAGE_BYTES &&
         (m.edited === undefined || m.edited === true) && (m.deleted === undefined || m.deleted === true) &&
+        (m.via === undefined || m.via === 'mobile') &&
         Number.isSafeInteger(m.time) && Math.abs(m.time) <= 8_640_000_000_000_000
 }
 
@@ -68,6 +69,7 @@ export function createHistory(limit = HISTORY_LIMIT) {
             const descriptor = normalizeAttachment(message.attachment)
             if (descriptor) item.attachment = descriptor
             if (message.channelId) item.channelId = message.channelId
+            if (message.via === 'mobile') item.via = 'mobile'
             // M1 (P10a): a history item of a device that this node does not know.
             if (message.unverified === true) item.unverified = true
             if (message.deleted === true) {

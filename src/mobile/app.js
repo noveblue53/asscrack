@@ -557,6 +557,14 @@ function appendMessageElement(item, cont = false) {
         bubble.appendChild(img);
     }
 
+    if (item.via === 'mobile') {
+        const via = document.createElement('span');
+        via.className = 'msg-via';
+        via.textContent = 'mobile';
+        via.title = 'Sent from mobile';
+        bubble.appendChild(via);
+    }
+
     const time = document.createElement('span');
     time.className = 'msg-time';
     time.textContent = formatTime(item.time);

@@ -1453,6 +1453,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
                     own: false,
                     peerId: data.peerId ?? null,
                     channelId: data.channelId || 'general',
+                    ...(data.via === 'mobile' ? { via: 'mobile' } : {}),
                     ...(data.attachment ? { attachment: data.attachment } : {})
                 });
             } else if (type === 'channels') {
@@ -3001,6 +3002,7 @@ function mobileMessagesSnapshot(channelId = null) {
                 own: m.own === true,
                 peerId: m.peerId ?? null,
                 channelId: m.channelId || 'general',
+                ...(m.via === 'mobile' ? { via: 'mobile' } : {}),
                 ...(m.attachment ? { attachment: m.attachment } : {})
             });
         }
@@ -3016,6 +3018,7 @@ function mobileMessagesSnapshot(channelId = null) {
             own: m.peerId === node.peerId,
             peerId: m.peerId ?? null,
             channelId: m.channelId || 'general',
+            ...(m.via === 'mobile' ? { via: 'mobile' } : {}),
             ...(m.attachment ? { attachment: m.attachment } : {})
         });
     }
@@ -3084,7 +3087,7 @@ function createAppMobileBridge() {
         },
         sendMessage: ({ text, channelId }) => {
             if (!node) throw new Error('Not in a room');
-            const record = node.sendRecord(text, channelId);
+            const record = node.sendRecord(text, channelId, null, { via: 'mobile' });
             const saved = archiveSend(record);
             const msg = { ...saved, from: roomUserName || 'You', own: true, peerId: node.peerId };
             sendToWindow('asscrack:mobile-message-sent', msg);
@@ -3101,7 +3104,7 @@ function createAppMobileBridge() {
             const filePath = path.join(dir, fileName);
             writeFileSync(filePath, bytes, { mode: 0o600, flag: 'wx' });
             try {
-                const { message, offer } = await node.postAttachment(filePath, caption, channelId);
+                const { message, offer } = await node.postAttachment(filePath, caption, channelId, undefined, { via: 'mobile' });
                 rememberOriginal(message.attachment, filePath);
                 if (offer.peers) {
                     Promise.resolve(roomMedia.verified(message.attachment, filePath))
@@ -3165,7 +3168,7 @@ function createAppMobileBridge() {
                 throw new Error("Finish today's puzzle first.");
             }
             if (current.shared) return withWordleAvatars(current);
-            const record = node.sendRecord(current.shareText, 'general');
+            const record = node.sendRecord(current.shareText, 'general', null, { via: 'mobile' });
             const saved = archiveSend(record);
             const av = avatars.view();
             const msg = { ...saved, from: roomUserName || 'You', own: true, peerId: node.peerId, avatarHash: av.self ?? null };
