@@ -42,10 +42,10 @@ const STATIC_FILES = new Map([
     ['/transport.js', { file: 'transport.js', mime: 'application/javascript; charset=utf-8', html: false }],
     ['/app.js', { file: 'app.js', mime: 'application/javascript; charset=utf-8', html: false }],
     ['/manifest.json', { file: 'manifest.json', mime: 'application/manifest+json; charset=utf-8', html: false }],
-    ['/logo.svg', { file: 'logo.svg', mime: 'image/svg+xml', html: false }],
-    ['/apple-touch-icon.png', { file: 'apple-touch-icon.png', mime: 'image/png', html: false }],
-    ['/icon-192.png', { file: 'icon-192.png', mime: 'image/png', html: false }],
-    ['/icon-512.png', { file: 'icon-512.png', mime: 'image/png', html: false }],
+    ['/logo.svg', { file: 'logo.svg', mime: 'image/svg+xml', html: false, cache: 'public, max-age=86400' }],
+    ['/apple-touch-icon.png', { file: 'apple-touch-icon.png', mime: 'image/png', html: false, cache: 'public, max-age=86400' }],
+    ['/icon-192.png', { file: 'icon-192.png', mime: 'image/png', html: false, cache: 'public, max-age=86400' }],
+    ['/icon-512.png', { file: 'icon-512.png', mime: 'image/png', html: false, cache: 'public, max-age=86400' }],
     ['/sw.js', { file: 'sw.js', mime: 'application/javascript; charset=utf-8', html: false, sw: true }]
 ]);
 
@@ -397,6 +397,7 @@ export function createMobileBridge({
                 };
                 if (spec.html) headers['Content-Security-Policy'] = HTML_CSP;
                 if (spec.sw) headers['Service-Worker-Allowed'] = '/';
+                if (spec.cache) headers['Cache-Control'] = spec.cache;
                 res.writeHead(200, headers);
                 res.end(content);
             } catch {

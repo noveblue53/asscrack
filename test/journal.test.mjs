@@ -250,3 +250,32 @@ test('await flush() followed by flushSync() waits for an in-flight async append 
     j.flushSync();
     assert.deepEqual(readLines(dir).map(l => l.ms), [1, 2]);
 });
+
+test('flush drains lines written while an async write is already in flight', async (t) => {
+    const dir = tempDir(t);
+    let releaseFirst;
+    const firstWrite = new Promise(resolve => { releaseFirst = resolve; });
+    let blocked = false;
+    const fsx = {
+        ...fs,
+        promises: {
+            ...fs.promises,
+            appendFile: async (target, text) => {
+                if (!blocked) {
+                    blocked = true;
+                    await firstWrite;
+                }
+                return fs.promises.appendFile(target, text);
+            }
+        }
+    };
+    const j = createJournal({ dir, run: 'cccccccc', now: () => 1000, fsx });
+    t.after(() => j.close());
+    j.write('ready', { ms: 1 });
+    const p1 = j.flush();
+    j.write('ready', { ms: 2 });
+    const p2 = j.flush();
+    releaseFirst();
+    await Promise.all([p1, p2]);
+    assert.deepEqual(readLines(dir).map(l => l.ms), [1, 2]);
+});

@@ -95,6 +95,16 @@ const EVENTS = ['channels', 'peer-discovered', 'peer-joined', 'peer-left', 'mess
 
 // Test option: --profile <dir> gives each instance its own user data folder.
 const profileIndex = process.argv.indexOf('--profile');
+const copyCodeIndex = profileIndex !== -1 ? process.argv.indexOf('--copy-code-to') : -1;
+const copyCodeFile = copyCodeIndex !== -1 && process.argv[copyCodeIndex + 1] ? path.resolve(process.argv[copyCodeIndex + 1]) : null;
+function writeCopiedText(text) {
+    if (copyCodeFile) {
+        mkdirSync(path.dirname(copyCodeFile), { recursive: true });
+        writeFileSync(copyCodeFile, String(text ?? ''), 'utf8');
+        return;
+    }
+    clipboard.writeText(text);
+}
 // R103-1 (windows-identity.mjs): the AUMID and the toast CLSID of this kind of build. Electron writes a Start menu
 // shortcut and a CLSID key for them when it makes the notification presenter. A dev start or a start with --profile
 // thus never uses the shortcut or the CLSID of the installed copy. The test kind never makes the presenter.
@@ -1675,7 +1685,7 @@ handleRoomIpc('asscrack:room-code', (_event, renew) => {
         }
         throw err;
     }
-    clipboard.writeText(made.code);
+    writeCopiedText(made.code);
     writeLog('INFO', renew === true ? 'New room code copied' : 'Room code copied');
     return made;
 });
@@ -1832,7 +1842,7 @@ const wordlePopout = attachWordlePopout({
     getState: async () => withWordleAvatars(node ? await node.wordleSync() : null),
     guess: word => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleGuess(word)); },
     markShared: () => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleMarkShared()); },
-    copyText: text => { clipboard.writeText(String(text ?? '').slice(0, 8192)); return true; },
+    copyText: text => { writeCopiedText(String(text ?? '').slice(0, 8192)); return true; },
     shareToChat: () => { if (!node) return false; sendToWindow('asscrack:wordle-share-request'); return true; },
     icon: path.join(__dirname, 'img', 'app.ico'),
     windowFrame: () => windowFrame,
@@ -2073,7 +2083,7 @@ handleRoomIpc('asscrack:activity-aliases', (_event, ids) => {
 });
 handleRoomIpc('asscrack:copy-text', (_event, text) => {
     if (typeof text !== 'string' || text.length > 10000) throw new Error('Text not copied');
-    clipboard.writeText(text);
+    writeCopiedText(text);
 });
 
 handleRoomIpc('asscrack:full-node', () => {
