@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile PWA inline image viewing and photo upload** (`src/application/mobile-bridge.mjs`, `src/application/main.js`, `src/mobile/transport.js`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-bridge.test.mjs`, `test/mobile-client.test.mjs`):
+  - Added authenticated `POST /api/attachments` (10 MB cap, PNG/JPEG/WebP/GIF magic-byte validation, staged handoff to `node.postAttachment`) and `GET /api/attachments/:id/thumb` (verified image thumbnail serving) in `mobile-bridge.mjs` and `main.js`.
+  - Added `<input id="photo-input" type="file" accept="image/*">` and `#photo-btn` in the mobile composer, client-side 10 MB guard, `sendAttachment`/`attachmentThumbUrl` in `transport.js`, and inline thumbnail rendering with full-screen modal fallback in `app.js`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-bridge.test.mjs test/mobile-client.test.mjs` (`17` pass, `0` fail).
+
 - **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs test/voice-gate.test.mjs test/preload-bridge.test.mjs` (`36` pass, `0` fail).

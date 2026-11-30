@@ -55,7 +55,10 @@ const whisperBar = byId('whisper-bar');
 const whisperLabel = byId('whisper-label');
 const whisperClear = byId('whisper-clear');
 const composer = byId('composer');
+const photoInput = byId('photo-input');
+const photoBtn = byId('photo-btn');
 const msgInput = byId('msg-input');
+const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 const roomsDrawer = byId('rooms-drawer');
 const roomsList = byId('rooms-list');
@@ -537,13 +540,19 @@ function appendMessageElement(item, cont = false) {
         img.className = 'msg-preview';
         img.alt = item.attachment.name || 'Image preview';
         img.loading = 'lazy';
-        img.src = transport.mediaUrl(item.attachment.id, item.id || '');
+        img.src = transport.attachmentThumbUrl(item.attachment.id, item.id || '');
         img.addEventListener('click', () => {
             imageModalImg.src = img.src;
             imageModal.hidden = false;
         });
         img.addEventListener('error', () => {
             img.hidden = true;
+            if (!item.text) {
+                const fallback = document.createElement('span');
+                fallback.className = 'msg-text';
+                fallback.textContent = `[Image unavailable: ${item.attachment.name || 'image'}]`;
+                bubble.insertBefore(fallback, img);
+            }
         });
         bubble.appendChild(img);
     }
@@ -743,6 +752,35 @@ composer.addEventListener('submit', async ev => {
     } catch (err) {
         guardBanner.hidden = false;
         guardBanner.textContent = err.message;
+    }
+});
+
+photoBtn?.addEventListener('click', () => {
+    photoInput?.click();
+});
+
+photoInput?.addEventListener('change', async () => {
+    const file = photoInput.files?.[0];
+    photoInput.value = '';
+    if (!file) return;
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+        guardBanner.hidden = false;
+        guardBanner.textContent = 'Image exceeds 10 MB limit';
+        return;
+    }
+    const caption = msgInput.value.trim();
+    if (caption) msgInput.value = '';
+    if (photoBtn) photoBtn.disabled = true;
+    try {
+        await transport.sendAttachment(file, {
+            channelId: state.activeChannelId,
+            caption
+        });
+    } catch (err) {
+        guardBanner.hidden = false;
+        guardBanner.textContent = err.message;
+    } finally {
+        if (photoBtn) photoBtn.disabled = false;
     }
 });
 

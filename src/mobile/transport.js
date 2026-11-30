@@ -231,6 +231,38 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         return `${baseUrl}/api/media/${encodeURIComponent(id)}${q}`;
     }
 
+    function attachmentThumbUrl(id, messageId = '') {
+        const q = messageId ? `?messageId=${encodeURIComponent(messageId)}` : '';
+        return `${baseUrl}/api/attachments/${encodeURIComponent(id)}/thumb${q}`;
+    }
+
+    async function sendAttachment(file, { channelId = activeChannelId, caption = '' } = {}) {
+        const q = new URLSearchParams({
+            channelId: channelId || 'general',
+            name: String(file?.name || 'photo').slice(0, 128),
+            caption: String(caption || '')
+        });
+        const res = await fetch(`${baseUrl}/api/attachments?${q}`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': file?.type || 'application/octet-stream' },
+            body: file
+        });
+        let data = null;
+        try {
+            data = await res.json();
+        } catch {
+            data = null;
+        }
+        if (!res.ok) {
+            const err = new Error(data?.error || `Upload failed (${res.status})`);
+            err.status = res.status;
+            err.data = data;
+            throw err;
+        }
+        return data;
+    }
+
     async function getWordle() {
         return requestJson('/api/wordle');
     }
@@ -265,12 +297,14 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         getMessages,
         switchChannel,
         sendMessage,
+        sendAttachment,
         sendWhisper,
         sendTyping,
         getWordle,
         guessWordle,
         shareWordle,
         mediaUrl,
+        attachmentThumbUrl,
         avatarUrl,
         onEvent,
         offEvent
