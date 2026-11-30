@@ -23,7 +23,7 @@ import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import path from 'path';
 import os from 'os';
-import { mkdirSync, appendFileSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync, statSync } from 'fs';
+import { mkdirSync, mkdtempSync, appendFileSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync, statSync } from 'fs';
 import { copyFile, rename, unlink, writeFile } from 'fs/promises';
 import { format, promisify } from 'util';
 import { execFile, spawn } from 'child_process';
@@ -3042,6 +3042,34 @@ function createAppMobileBridge() {
             sendToWindow('asscrack:mobile-message-sent', msg);
             mobileBridge?.broadcast('message', msg);
             return saved;
+        },
+        sendAttachment: async ({ bytes, ext, name, caption, channelId }) => {
+            if (!node) throw new Error('Not in a room');
+            const stagingRoot = path.join(app.getPath('userData'), 'mobile-upload-staging');
+            mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+            const dir = mkdtempSync(path.join(stagingRoot, 'ac-mob-'));
+            const safeBase = path.basename(name || `photo${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_') || `photo${ext}`;
+            const fileName = safeBase.toLowerCase().endsWith(ext) ? safeBase : `${safeBase}${ext}`;
+            const filePath = path.join(dir, fileName);
+            writeFileSync(filePath, bytes, { mode: 0o600, flag: 'wx' });
+            try {
+                const { message, offer } = await node.postAttachment(filePath, caption, channelId);
+                rememberOriginal(message.attachment, filePath);
+                if (offer.peers) {
+                    Promise.resolve(roomMedia.verified(message.attachment, filePath))
+                        .catch(err => writeLog('WARN', `Mobile upload preview unavailable: ${err.message}`));
+                }
+                const delay = Math.max(60_000, (message.attachment?.expires ?? Date.now() + 300_000) - Date.now());
+                setTimeout(() => { try { rmSync(dir, { recursive: true, force: true }); } catch {} }, delay).unref?.();
+                const saved = archiveSend(message);
+                const msg = { ...saved, from: roomUserName || 'You', own: true, peerId: node.peerId };
+                sendToWindow('asscrack:mobile-message-sent', msg);
+                mobileBridge?.broadcast('message', msg);
+                return saved;
+            } catch (err) {
+                try { rmSync(dir, { recursive: true, force: true }); } catch {}
+                throw err;
+            }
         },
         sendWhisper: ({ peerId, text }) => {
             if (!node) throw new Error('Not in a room');

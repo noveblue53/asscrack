@@ -681,3 +681,130 @@ test('mobile bridge: auth gates and serves /api/wordle, /api/wordle/guess, /api/
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('mobile bridge: auth gates /api/attachments upload (10 MB cap, magic bytes) and GET /api/attachments/:id/thumb', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-img-'));
+    const uploads = [];
+    const png = fakePngBytes();
+
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        }),
+        getState: () => ({
+            savedRooms: [{ roomId: 'r1', name: 'Lounge' }],
+            activeRoom: { roomId: 'r1', name: 'Lounge' },
+            channels: [{ id: 'general', name: 'general' }],
+            activeChannelId: 'general',
+            messages: [],
+            members: []
+        }),
+        sendAttachment: async ({ bytes, mime, ext, name, caption, channelId }) => {
+            uploads.push({ size: bytes.length, mime, ext, name, caption, channelId });
+            return { id: `m-${uploads.length}`, text: caption, channelId, attachment: { id: 'att-1', kind: 'image', name } };
+        },
+        getMediaPreview: async ({ id }) => (id === 'att-1' ? { bytes: png, mime: 'image/png' } : null)
+    });
+
+    try {
+        await bridge.init();
+        const started = await bridge.setEnabled(true);
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const base = `https://127.0.0.1:${started.port}`;
+
+        // Unauthenticated requests must be rejected
+        assert.equal((await httpsReq(`${base}/api/attachments`, { method: 'POST', ca: certPem, body: png })).status, 401);
+        assert.equal((await httpsReq(`${base}/api/attachments/att-1/thumb`, { ca: certPem })).status, 401);
+
+        const pairing = bridge.getPairingInfo();
+        const token = new URL(pairing.lanUrl).searchParams.get('t');
+        const pairRes = await httpsReq(`${base}/api/pair`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, label: 'Photo Phone' })
+        });
+        assert.equal(pairRes.status, 200);
+        const cookie = pairRes.headers['set-cookie'][0].split(';')[0];
+
+        // Empty and non-image payloads must be rejected
+        const emptyRes = await httpsReq(`${base}/api/attachments`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { Cookie: cookie, 'Content-Type': 'image/png' },
+            body: Buffer.alloc(0)
+        });
+        assert.equal(emptyRes.status, 400);
+
+        const badMagicRes = await httpsReq(`${base}/api/attachments`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { Cookie: cookie, 'Content-Type': 'image/png' },
+            body: Buffer.from('not-an-image-payload-at-all')
+        });
+        assert.equal(badMagicRes.status, 400);
+
+        // Over 10 MB must be rejected with 413
+        const overCap = Buffer.alloc(10 * 1024 * 1024 + 1);
+        png.copy(overCap, 0);
+        const overRes = await httpsReq(`${base}/api/attachments`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { Cookie: cookie, 'Content-Type': 'image/png' },
+            body: overCap
+        });
+        assert.equal(overRes.status, 413);
+
+        // Valid PNG, JPEG, WebP, GIF magic bytes succeed
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+        const webp = Buffer.from('RIFF\x24\x00\x00\x00WEBP', 'latin1');
+        const gif = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1');
+        const cases = [
+            { bytes: png, expectedMime: 'image/png', expectedExt: '.png', name: 'snap.png', caption: 'hi' },
+            { bytes: jpeg, expectedMime: 'image/jpeg', expectedExt: '.jpg', name: 'cam.jpg', caption: '' },
+            { bytes: webp, expectedMime: 'image/webp', expectedExt: '.webp', name: 'pic.webp', caption: 'yo' },
+            { bytes: gif, expectedMime: 'image/gif', expectedExt: '.gif', name: 'anim.gif', caption: '' }
+        ];
+        for (const c of cases) {
+            const q = new URLSearchParams({ channelId: 'general', name: c.name, caption: c.caption });
+            const res = await httpsReq(`${base}/api/attachments?${q}`, {
+                method: 'POST',
+                ca: certPem,
+                headers: { Cookie: cookie, 'Content-Type': 'application/octet-stream' },
+                body: c.bytes
+            });
+            assert.equal(res.status, 200, `Expected 200 for ${c.expectedMime}`);
+            const parsed = JSON.parse(res.body.toString('utf8'));
+            assert.equal(parsed.ok, true);
+        }
+        assert.equal(uploads.length, 4);
+        assert.deepEqual(uploads.map(u => [u.mime, u.ext]), [
+            ['image/png', '.png'],
+            ['image/jpeg', '.jpg'],
+            ['image/webp', '.webp'],
+            ['image/gif', '.gif']
+        ]);
+
+        // Authenticated thumbnail route
+        const thumbRes = await httpsReq(`${base}/api/attachments/att-1/thumb?messageId=m-1`, {
+            ca: certPem,
+            headers: { Cookie: cookie }
+        });
+        assert.equal(thumbRes.status, 200);
+        assert.equal(thumbRes.headers['content-type'], 'image/png');
+        assert.equal(thumbRes.headers['x-content-type-options'], 'nosniff');
+        assert.deepEqual(thumbRes.body, png);
+
+        assert.equal((await httpsReq(`${base}/api/attachments/missing/thumb`, { ca: certPem, headers: { Cookie: cookie } })).status, 404);
+        assert.equal((await httpsReq(`${base}/api/attachments/%E0%A4%A/thumb`, { ca: certPem, headers: { Cookie: cookie } })).status, 400);
+    } finally {
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

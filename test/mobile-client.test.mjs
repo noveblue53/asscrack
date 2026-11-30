@@ -158,6 +158,8 @@ function loadMobileApp({ fetchImpl, storage = {}, standalone = false } = {}) {
                 { id: 'whisper-clear', tag: 'button' }
             ] },
             { id: 'composer', tag: 'form', hidden: true, children: [
+                { id: 'photo-input', tag: 'input', hidden: true },
+                { id: 'photo-btn', tag: 'button' },
                 { id: 'msg-input', tag: 'input' }
             ] },
             { id: 'rooms-drawer', hidden: true, children: [
@@ -833,6 +835,83 @@ test('mobile PWA: renders avatars in members/chat, live typing indicator above c
 
         app.el('wordle-close').click();
         assert.equal(app.el('wordle-modal').hidden, true);
+    } finally {
+        app.mocks.restore();
+    }
+});
+
+test('mobile PWA: renders inline image thumbnails, opens image modal, and uploads photo via file input', async () => {
+    const htmlSource = await readFile(new URL('../src/mobile/index.html', import.meta.url), 'utf8');
+    assert.match(htmlSource, /<input[^>]*id="photo-input"[^>]*type="file"[^>]*accept="image\/\*"/);
+
+    const uploadCalls = [];
+    const app = loadMobileApp({
+        fetchImpl: async (url, opts = {}) => {
+            if (url === '/api/session') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+            if (String(url).startsWith('/api/attachments?')) {
+                uploadCalls.push({ url, method: opts.method, body: opts.body });
+                return { ok: true, status: 200, json: async () => ({ ok: true, record: { id: 'm-up' } }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+    });
+
+    try {
+        await flush();
+        const es = app.mocks.instances[0];
+        es.emit('snapshot', {
+            savedRooms: [{ roomId: 'r1', name: 'Lounge' }],
+            activeRoom: { roomId: 'r1', name: 'Lounge' },
+            channels: [{ id: 'general', name: 'general' }],
+            activeChannelId: 'general',
+            messages: [
+                {
+                    id: 'm1',
+                    from: 'Alice',
+                    text: '',
+                    time: 1000,
+                    channelId: 'general',
+                    attachment: { id: 'att-1', kind: 'image', name: 'cat.png' }
+                }
+            ],
+            members: []
+        });
+        await flush();
+
+        const msgs = app.el('messages').children;
+        assert.equal(msgs.length, 1);
+        const bubble = msgs[0].children.find(c => c.className === 'bubble-text');
+        const img = bubble.children.find(c => c.tagName === 'IMG' && c.className === 'msg-preview');
+        assert.ok(img, 'Inline image preview must be rendered');
+        assert.equal(img.src, '/api/attachments/att-1/thumb?messageId=m1');
+
+        // Clicking inline image opens full-screen image modal
+        img.click();
+        assert.equal(app.el('image-modal').hidden, false);
+        assert.equal(app.el('image-modal-img').src, img.src);
+        app.el('image-modal').click();
+        assert.equal(app.el('image-modal').hidden, true);
+
+        // Oversized (> 10 MB) photo is rejected client-side without uploading
+        const photoInput = app.el('photo-input');
+        photoInput.files = [{ name: 'huge.png', type: 'image/png', size: 10 * 1024 * 1024 + 1 }];
+        photoInput.dispatchEvent(new app.Event('change'));
+        await flush();
+        assert.equal(uploadCalls.length, 0);
+        assert.equal(app.el('guard-banner').hidden, false);
+
+        // Valid photo upload posts to /api/attachments
+        const smallFile = { name: 'pic.jpg', type: 'image/jpeg', size: 512 };
+        app.el('msg-input').value = 'look at this';
+        photoInput.files = [smallFile];
+        photoInput.dispatchEvent(new app.Event('change'));
+        await flush();
+        assert.equal(uploadCalls.length, 1);
+        assert.equal(uploadCalls[0].method, 'POST');
+        assert.equal(uploadCalls[0].body, smallFile);
+        assert.match(uploadCalls[0].url, /\/api\/attachments\?.*channelId=general/);
+        assert.match(uploadCalls[0].url, /caption=look\+at\+this|caption=look%20at%20this/);
+        assert.equal(app.el('msg-input').value, '');
     } finally {
         app.mocks.restore();
     }

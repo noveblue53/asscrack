@@ -716,6 +716,12 @@ select:focus-visible {
   padding: 0 18px;
 }
 
+.composer .photo-btn {
+  padding: 0 12px;
+  font-size: 20px;
+  line-height: 1;
+}
+
 /* ---- Drawers & Buddy List ---- */
 
 .drawer-backdrop,

@@ -13,7 +13,26 @@ import { createMobileAuth, clearCookieHeader } from './mobile-auth.mjs';
 const PORT_MIN = 41000;
 const PORT_MAX = 46999;
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
 const KEEPALIVE_MS = 20 * 1000;
+
+function detectImageFormat(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 3) return null;
+    if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+        && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) {
+        return { mime: 'image/png', ext: '.png' };
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        return { mime: 'image/jpeg', ext: '.jpg' };
+    }
+    if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+        return { mime: 'image/webp', ext: '.webp' };
+    }
+    if (buf.length >= 6 && (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a')) {
+        return { mime: 'image/gif', ext: '.gif' };
+    }
+    return null;
+}
 
 const STATIC_FILES = new Map([
     ['/', { file: 'index.html', mime: 'text/html; charset=utf-8', html: true }],
@@ -53,6 +72,36 @@ async function pickFreePort(start = PORT_MIN, end = PORT_MAX) {
         if (await isPortFree(p)) return p;
     }
     throw new Error(`No free TCP port available in ${start}-${end}`);
+}
+
+function readBinaryBody(req, maxBytes = MAX_IMAGE_UPLOAD_BYTES) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let total = 0;
+        let done = false;
+        req.on('data', chunk => {
+            if (done) return;
+            total += chunk.length;
+            if (total > maxBytes) {
+                done = true;
+                reject(Object.assign(new Error('Image exceeds 10 MB limit'), { status: 413 }));
+                req.resume();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => {
+            if (done) return;
+            done = true;
+            resolve(Buffer.concat(chunks));
+        });
+        req.on('error', err => {
+            if (!done) {
+                done = true;
+                reject(err);
+            }
+        });
+    });
 }
 
 function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
@@ -150,6 +199,7 @@ export function createMobileBridge({
     openRoom = async () => ({ ok: false, error: 'Not implemented' }),
     leaveRoom = async () => ({ ok: false, error: 'Not implemented' }),
     sendMessage = async () => { throw new Error('Not in a room'); },
+    sendAttachment = async () => { throw new Error('Not in a room'); },
     sendWhisper = async () => { throw new Error('Not in a room'); },
     sendTyping = () => {},
     getMediaPreview = async () => null,
@@ -627,10 +677,10 @@ export function createMobileBridge({
             return;
         }
 
-        if (method === 'GET' && pathname.startsWith('/api/media/')) {
+        async function serveMediaPreview(rawId, messageId, { requireVerifiedImage = false } = {}) {
             let id;
             try {
-                id = decodeURIComponent(pathname.slice('/api/media/'.length));
+                id = decodeURIComponent(rawId);
             } catch {
                 sendJson(res, 400, { error: 'Invalid media ID' });
                 return;
@@ -639,7 +689,6 @@ export function createMobileBridge({
                 sendJson(res, 400, { error: 'Invalid media ID' });
                 return;
             }
-            const messageId = url.searchParams.get('messageId') || '';
             try {
                 const media = await getMediaPreview({ id, messageId });
                 if (!media?.bytes?.length) {
@@ -647,15 +696,62 @@ export function createMobileBridge({
                     return;
                 }
                 const buf = Buffer.isBuffer(media.bytes) ? media.bytes : Buffer.from(media.bytes);
+                const detected = requireVerifiedImage ? detectImageFormat(buf) : null;
+                if (requireVerifiedImage && !detected) {
+                    sendJson(res, 404, { error: 'Media preview unavailable' });
+                    return;
+                }
                 res.writeHead(200, {
                     ...BASE_HEADERS,
-                    'Content-Type': media.mime || 'image/png',
+                    'Content-Type': detected?.mime || media.mime || 'image/png',
                     'Content-Length': String(buf.length)
                 });
                 res.end(buf);
             } catch {
                 sendJson(res, 404, { error: 'Media preview unavailable' });
             }
+        }
+
+        if (method === 'POST' && pathname === '/api/attachments') {
+            let bytes;
+            try {
+                bytes = await readBinaryBody(req, MAX_IMAGE_UPLOAD_BYTES);
+            } catch (err) {
+                sendJson(res, err.status || 400, { error: err.message }, err.status === 413 ? { Connection: 'close' } : {});
+                return;
+            }
+            if (!bytes.length) {
+                sendJson(res, 400, { error: 'Empty image upload' });
+                return;
+            }
+            const fmt = detectImageFormat(bytes);
+            if (!fmt) {
+                sendJson(res, 400, { error: 'Unsupported image format (PNG, JPEG, WebP, or GIF required)' });
+                return;
+            }
+            const channelId = url.searchParams.get('channelId') || 'general';
+            const caption = (url.searchParams.get('caption') || '').slice(0, 4000);
+            const name = (url.searchParams.get('name') || `photo${fmt.ext}`).slice(0, 128);
+            try {
+                const record = await sendAttachment({ bytes, mime: fmt.mime, ext: fmt.ext, name, caption, channelId });
+                sendJson(res, 200, { ok: true, record });
+            } catch (err) {
+                sendJson(res, err?.status || 400, { error: err?.message || 'Failed to upload image' });
+            }
+            return;
+        }
+
+        if (method === 'GET' && pathname.startsWith('/api/attachments/') && pathname.endsWith('/thumb')) {
+            const rawId = pathname.slice('/api/attachments/'.length, -'/thumb'.length);
+            const messageId = url.searchParams.get('messageId') || '';
+            await serveMediaPreview(rawId, messageId, { requireVerifiedImage: true });
+            return;
+        }
+
+        if (method === 'GET' && pathname.startsWith('/api/media/')) {
+            const rawId = pathname.slice('/api/media/'.length);
+            const messageId = url.searchParams.get('messageId') || '';
+            await serveMediaPreview(rawId, messageId);
             return;
         }
 
