@@ -1,19 +1,36 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="aero-classic">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>ASSCRACK Mobile</title>
+  <meta name="theme-color" id="theme-color-meta" content="#245d42">
+  <title>ASSCRACK</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <div id="sky" aria-hidden="true">
+    <span class="bubble b1"></span>
+    <span class="bubble b2"></span>
+    <span class="bubble b3"></span>
+    <span class="bubble b4"></span>
+    <span class="bubble b5"></span>
+  </div>
+
   <main id="pair-screen" class="screen">
-    <form id="pair-form" class="pair-wrap">
-      <h1>Pair with Desktop</h1>
-      <p class="muted">Scan the QR code from Desktop Settings &rsaquo; Mobile browser, or paste the pairing token below.</p>
-      <input id="pair-token" type="password" placeholder="Pairing token" autocomplete="off" required>
-      <input id="pair-label" type="text" placeholder="Device name (optional)" maxlength="64">
+    <form id="pair-form" class="pair-wrap login-card">
+      <img class="logo" src="/logo.svg" alt="" width="56" height="56">
+      <h1>ASSCRACK</h1>
+      <p class="tagline">Pair with desktop</p>
+      <div class="field">
+        <label for="pair-token">Pairing token</label>
+        <input id="pair-token" type="password" placeholder="Paste pairing token" autocomplete="off" required>
+      </div>
+      <div class="field">
+        <label for="pair-label">Device name (optional)</label>
+        <input id="pair-label" type="text" placeholder="e.g. Pixel, iPhone" maxlength="64">
+      </div>
       <p id="pair-error" class="error-text" hidden></p>
       <button id="pair-submit" type="submit" class="primary">Connect</button>
     </form>
@@ -21,69 +38,113 @@
 
   <main id="app-screen" class="screen" hidden>
     <header class="topbar">
-      <button id="nav-btn" type="button" aria-label="Rooms and channels">Rooms</button>
-      <div class="topbar-title">
-        <strong id="room-title">No room open</strong>
-        <span id="channel-subtitle">Select a saved room</span>
+      <button id="nav-btn" type="button" aria-label="Rooms and settings">Rooms</button>
+      <div class="brand-wrap">
+        <img class="logo" src="/logo.svg" alt="" width="22" height="22">
+        <span class="brand-name">ASSCRACK</span>
+        <span id="conn-dot" class="conn-dot" title="Connection"></span>
       </div>
-      <span id="conn-dot" class="conn-dot" title="Connection"></span>
-      <button id="members-btn" type="button" aria-label="Members">Peers (0)</button>
+      <button id="members-btn" type="button" aria-label="Buddies">Buddies <span id="members-count" class="count">0</span></button>
     </header>
 
-    <div id="guard-banner" class="banner" hidden></div>
+    <div class="workspace">
+      <section class="panel chat-panel">
+        <header class="room-heading">
+          <div class="room-identity">
+            <strong id="room-title">No room open</strong>
+            <span id="channel-subtitle">Select a saved room</span>
+          </div>
+          <div class="room-actions">
+            <select id="channel-select" aria-label="Public channel" hidden></select>
+          </div>
+        </header>
 
-    <div id="empty-room" class="empty-state">
-      <p>No room is open on desktop.</p>
-      <button id="empty-open-rooms" type="button" class="primary">Choose a saved room</button>
+        <div id="guard-banner" class="banner" hidden></div>
+
+        <div id="empty-room" class="empty-state">
+          <p>No room is open on desktop.</p>
+          <button id="empty-open-rooms" type="button" class="primary">Choose a saved room</button>
+        </div>
+
+        <div class="transcript-body">
+          <ul id="messages" class="messages" role="log" hidden></ul>
+          <button id="jump-latest" type="button" class="primary" hidden>Jump to latest <span id="jump-unread" class="count"></span></button>
+        </div>
+
+        <div id="typing-bar" class="typing-bar" hidden></div>
+
+        <div id="whisper-bar" class="whisper-target" hidden>
+          <span id="whisper-label"></span>
+          <button id="whisper-clear" type="button">Cancel</button>
+        </div>
+
+        <form id="composer" class="composer" hidden>
+          <input id="msg-input" type="text" placeholder="Message #general" autocomplete="off" maxlength="4000">
+          <button id="send-btn" type="submit" class="primary">Send</button>
+        </form>
+      </section>
     </div>
-
-    <ul id="messages" class="messages" role="log" hidden></ul>
-
-    <div id="typing-bar" class="typing-bar" hidden></div>
-
-    <div id="whisper-bar" class="whisper-target" hidden>
-      <span id="whisper-label"></span>
-      <button id="whisper-clear" type="button">Cancel</button>
-    </div>
-
-    <form id="composer" class="composer" hidden>
-      <input id="msg-input" type="text" placeholder="Message..." autocomplete="off" maxlength="4000">
-      <button id="send-btn" type="submit" class="primary">Send</button>
-    </form>
   </main>
 
   <div id="rooms-drawer" class="drawer-backdrop" hidden>
     <aside class="drawer">
-      <div class="drawer-head">
+      <div class="panel-head drawer-head">
         <h2>Rooms &amp; Channels</h2>
         <button id="rooms-close" type="button">Close</button>
       </div>
-      <section>
-        <div class="drawer-head">
-          <span class="muted">Saved Rooms</span>
-          <button id="leave-room-btn" type="button" class="danger" hidden>Leave room</button>
-        </div>
-        <ul id="rooms-list" class="list-col"></ul>
-      </section>
-      <section id="channels-section" hidden>
-        <span class="muted">Text Channels</span>
-        <ul id="channels-list" class="list-col"></ul>
-      </section>
-      <section>
-        <button id="logout-btn" type="button" class="danger">Unpair this device</button>
-      </section>
+      <div class="drawer-body">
+        <section class="drawer-section">
+          <div class="section-head">
+            <span class="section-label">Saved Rooms</span>
+            <button id="leave-room-btn" type="button" class="btn-danger" hidden>Leave room</button>
+          </div>
+          <ul id="rooms-list" class="list-col"></ul>
+        </section>
+        <section id="channels-section" class="drawer-section" hidden>
+          <span class="section-label">Text Channels</span>
+          <ul id="channels-list" class="list-col"></ul>
+        </section>
+        <section class="drawer-section">
+          <span class="section-label">Appearance</span>
+          <button id="theme-open-btn" type="button" class="list-item">
+            <span>Theme…</span>
+            <span id="theme-current-label" class="badge">Aero Classic</span>
+          </button>
+        </section>
+        <section class="drawer-section">
+          <span class="section-label">Device</span>
+          <button id="logout-btn" type="button" class="btn-danger full-width">Unpair this device</button>
+        </section>
+      </div>
     </aside>
   </div>
 
   <div id="members-drawer" class="drawer-backdrop" hidden>
     <aside class="drawer right">
-      <div class="drawer-head">
-        <h2>Members</h2>
+      <div class="panel-head drawer-head">
+        <h2>Buddies <span id="drawer-members-count" class="count">0</span></h2>
         <button id="members-close" type="button">Close</button>
       </div>
-      <p class="muted">Tap a peer to send a whisper.</p>
-      <ul id="members-list" class="list-col"></ul>
+      <div class="drawer-body">
+        <p class="muted drawer-hint">Tap a buddy to whisper.</p>
+        <ul id="members-list" class="peers-list"></ul>
+      </div>
     </aside>
+  </div>
+
+  <div id="theme-modal" class="modal-backdrop" hidden>
+    <section class="theme-dialog panel" role="dialog" aria-labelledby="theme-title">
+      <header class="panel-head drawer-head">
+        <h2 id="theme-title">Theme</h2>
+        <button id="theme-close" type="button">Close</button>
+      </header>
+      <div class="theme-dialog-body">
+        <div id="theme-grid" class="theme-grid"></div>
+        <div class="theme-effects">
+          <label class="theme-crt-label"><input type="checkbox" id="theme-crt"> CRT scanlines</label>
+        </div>
+      </div>
+    </section>
   </div>
 
   <div id="image-modal" class="image-modal" hidden>

@@ -442,3 +442,29 @@ test('waitForWindowReload resolves and cleans listeners on load, fail, closed, a
     assert.equal(w4.webContents.listenerCount('did-fail-load'), 0);
     assert.equal(w4.listenerCount('closed'), 0);
 });
+
+test('mobile bridge: serves GET /logo.svg from staticDir with image/svg+xml', { timeout: 5000 }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-logo-'));
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        })
+    });
+    try {
+        const started = await bridge.start();
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const res = await httpsReq(`https://127.0.0.1:${started.port}/logo.svg`, { ca: certPem });
+        assert.equal(res.status, 200);
+        assert.equal(res.headers['content-type'], 'image/svg+xml');
+        assert.match(res.body.toString('utf8'), /<svg\b/);
+    } finally {
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

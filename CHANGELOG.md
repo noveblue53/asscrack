@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile mirror desktop-parity UI** (`src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `src/mobile/manifest.json`, `src/mobile/logo.svg`, `src/application/mobile-bridge.mjs`):
+  - Aligned the mobile browser client with the desktop app's Frutiger Aero glass layout, `.login-card` pairing screen, glossy titlebar, framed chat panel, inline `#channel-select` switcher, and floating `#jump-latest` button.
+  - Added all 9 desktop themes (`Aero Classic` default through `Classic mIRC`) and the `CRT scanlines` toggle with miniature theme previews and `localStorage` persistence.
+  - Updated chat messages to use desktop `.bubble-text` bubbles, deterministic `nc0`–`nc7` sender colors, 5-minute `.cont` grouping, and updated the members drawer to render the desktop `.buddy-row` list with `.avatar`, `.host-mark`, and `.presence-mark`.
+  - Served `/logo.svg` from `mobile-bridge.mjs` and updated `manifest.json` theme colors and icon.
+  - Added failing-first tests in `test/mobile-bridge.test.mjs` and `test/mobile-client.test.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-client.test.mjs test/mobile-bridge.test.mjs test/build-scripts.test.mjs` (`19` pass, `0` fail), `npm test` (`1546` tests: `1527` pass, `18` skipped, `1` timing failure in `test/history.test.mjs` that passed `10/10` on re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Daily Wordle with room scoreboard and streaks** (`src/network/wordle-words.mjs`, `src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/wordle-ui.js`, `src/application/wordle.css`):
   - Added a deterministic daily 5-letter puzzle per room and UTC day, private local board, streak tracking, and P2P scoreboard sync across connected peers and late joiners.
   - Added the interactive Wordle dialog (`Room -> Wordle` and `/wordle`) with on-screen and physical keyboard input, `/wordle share` and `Share to chat`, `Copy grid`, and per-room persistence in `wordle.json`.

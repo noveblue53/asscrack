@@ -21,7 +21,8 @@ const STATIC_FILES = new Map([
     ['/styles.css', { file: 'styles.css', mime: 'text/css; charset=utf-8', html: false }],
     ['/transport.js', { file: 'transport.js', mime: 'application/javascript; charset=utf-8', html: false }],
     ['/app.js', { file: 'app.js', mime: 'application/javascript; charset=utf-8', html: false }],
-    ['/manifest.json', { file: 'manifest.json', mime: 'application/manifest+json; charset=utf-8', html: false }]
+    ['/manifest.json', { file: 'manifest.json', mime: 'application/manifest+json; charset=utf-8', html: false }],
+    ['/logo.svg', { file: 'logo.svg', mime: 'image/svg+xml', html: false }]
 ]);
 
 const BASE_HEADERS = {

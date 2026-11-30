@@ -130,8 +130,9 @@ test('transport: es.onerror checks getSession and stops reconnecting on 401', as
     }
 });
 
-function loadMobileApp({ fetchImpl } = {}) {
+function loadMobileApp({ fetchImpl, storage = {} } = {}) {
     const { document, window, Event } = createDom([
+        { id: 'theme-color-meta', tag: 'meta' },
         { id: 'pair-screen', children: [
             { id: 'pair-form', tag: 'form', children: [
                 { id: 'pair-token', tag: 'input' },
@@ -144,10 +145,12 @@ function loadMobileApp({ fetchImpl } = {}) {
             { id: 'nav-btn', tag: 'button' },
             { id: 'room-title' },
             { id: 'channel-subtitle' },
+            { id: 'channel-select', tag: 'select', hidden: true },
             { id: 'conn-dot' },
             { id: 'guard-banner', hidden: true },
             { id: 'empty-room', children: [{ id: 'empty-open-rooms', tag: 'button' }] },
             { id: 'messages', tag: 'ul', hidden: true },
+            { id: 'jump-latest', tag: 'button', hidden: true, children: [{ id: 'jump-unread', tag: 'span' }] },
             { id: 'typing-bar', hidden: true },
             { id: 'whisper-bar', hidden: true, children: [
                 { id: 'whisper-label' },
@@ -160,18 +163,31 @@ function loadMobileApp({ fetchImpl } = {}) {
                 { id: 'rooms-close', tag: 'button' },
                 { id: 'rooms-list', tag: 'ul' },
                 { id: 'channels-section', hidden: true, children: [{ id: 'channels-list', tag: 'ul' }] },
+                { id: 'theme-open-btn', tag: 'button', children: [{ id: 'theme-current-label', tag: 'span' }] },
                 { id: 'leave-room-btn', tag: 'button', hidden: true },
                 { id: 'logout-btn', tag: 'button' }
             ] },
             { id: 'members-drawer', hidden: true, children: [
+                { id: 'drawer-members-count', tag: 'span' },
                 { id: 'members-close', tag: 'button' },
                 { id: 'members-list', tag: 'ul' }
             ] },
-            { id: 'members-btn', tag: 'button' },
+            { id: 'members-btn', tag: 'button', children: [{ id: 'members-count', tag: 'span' }] },
+            { id: 'theme-modal', hidden: true, children: [
+                { id: 'theme-close', tag: 'button' },
+                { id: 'theme-grid' },
+                { id: 'theme-crt', tag: 'input' }
+            ] },
             { id: 'image-modal', hidden: true, children: [{ id: 'image-modal-img', tag: 'img' }] }
         ] }
     ]);
 
+    const store = new Map(Object.entries(storage));
+    window.localStorage = {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: k => store.delete(k)
+    };
     window.location = { search: '' };
     window.history = { replaceState() {} };
     window.window = window;
@@ -254,7 +270,7 @@ test('mobile app: updates members on SSE, returns to pair screen on 401, resets 
             selfName: 'Me'
         };
         es.emit('snapshot', baseSnap);
-        assert.equal(app.el('members-btn').textContent, 'Peers (1)');
+        assert.equal(app.el('members-count').textContent, '1');
 
         // Bug 1: live members SSE event updates UI
         es.emit('members', {
@@ -263,7 +279,7 @@ test('mobile app: updates members on SSE, returns to pair screen on 401, resets 
                 { peerId: 'p2', name: 'Bob', presence: { state: 'busy', note: 'Coding' } }
             ]
         });
-        assert.equal(app.el('members-btn').textContent, 'Peers (2)');
+        assert.equal(app.el('members-count').textContent, '2');
         assert.equal(app.el('members-list').children.length, 2);
 
         // Bug 4b: switch to #dev channel, then receive reconnect snapshot for same room
@@ -462,4 +478,117 @@ test('desktop mobile-bridge-ui: opens dialog, renders state/QR/devices, and hand
     assert.deepEqual(JSON.parse(JSON.stringify(setCfg)), ['setConfig', { port: 42000, manualHost: 'vpn.example.com', manualPort: null }]);
 
     assert.equal(typeof changedCb, 'function');
+});
+
+test('mobile app: desktop themes, CRT toggle, message grouping, buddy list, channel select, and jump-to-latest', { timeout: 5000 }, async () => {
+    const app = loadMobileApp({
+        fetchImpl: async url => {
+            if (url.startsWith('/api/messages?channelId=random')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        channelId: 'random',
+                        messages: [{ id: 'r1', from: 'Alice', text: 'welcome to random', time: 5000, channelId: 'random' }]
+                    })
+                };
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+    });
+
+    try {
+        await flush();
+        const es = app.mocks.instances[0];
+
+        // 1. Default theme is aero-classic and theme gallery switches & persists theme + CRT
+        assert.equal(app.document.documentElement.dataset.theme, 'aero-classic');
+        assert.equal(app.el('theme-current-label').textContent, 'Aero Classic');
+        assert.equal(app.el('theme-grid').children.length, 9);
+
+        const nightBtn = app.el('theme-grid').querySelectorAll('button').find(b => b.textContent.includes('Aero Night'));
+        assert.ok(nightBtn, 'Aero Night choice must exist');
+        nightBtn.click();
+        assert.equal(app.document.documentElement.dataset.theme, 'aero-night');
+        assert.equal(app.window.localStorage.getItem('asscrack.theme.v1'), 'aero-night');
+        assert.equal(app.el('theme-color-meta').getAttribute('content'), '#18487d');
+        assert.equal(app.el('theme-current-label').textContent, 'Aero Night');
+
+        const crtInput = app.el('theme-crt');
+        crtInput.checked = true;
+        crtInput.dispatchEvent(new app.Event('change'));
+        assert.equal(app.document.documentElement.dataset.crt, 'true');
+        assert.equal(app.window.localStorage.getItem('asscrack.crt.v1'), 'true');
+        crtInput.checked = false;
+        crtInput.dispatchEvent(new app.Event('change'));
+        assert.equal(app.document.documentElement.dataset.crt, undefined);
+
+        // 2. Snapshot renders desktop buddy list, inline channel select, and grouped chat bubbles
+        const t0 = 1_700_000_000_000;
+        es.emit('snapshot', {
+            savedRooms: [{ roomId: 'r1', name: 'Lounge' }],
+            activeRoom: { roomId: 'r1', name: 'Lounge', topic: 'Chill' },
+            channels: [{ id: 'general', name: 'general' }, { id: 'random', name: 'random' }],
+            activeChannelId: 'general',
+            selfPeerId: 'self-1',
+            selfName: 'Me',
+            members: [
+                { peerId: 'self-1', name: 'Me', isHost: false, presence: { state: 'available', note: '' } },
+                { peerId: 'p1', name: 'Alice', isHost: true, presence: { state: 'away', note: 'BRB' } }
+            ],
+            messages: [
+                { id: 'm1', from: 'Alice', text: 'first', time: t0, channelId: 'general' },
+                { id: 'm2', from: 'Alice', text: 'second', time: t0 + 60_000, channelId: 'general' },
+                { id: 'm3', from: 'Me', text: 'mine', time: t0 + 90_000, own: true, channelId: 'general' }
+            ]
+        });
+
+        // Buddy list check
+        assert.equal(app.el('drawer-members-count').textContent, '2');
+        const buddyRows = app.el('members-list').children;
+        assert.equal(buddyRows.length, 2);
+        assert.equal(buddyRows[0].classList.contains('self'), true);
+        assert.ok(buddyRows[0].querySelector('.avatar'), 'buddy row must render .avatar');
+        assert.match(buddyRows[0].textContent, /\(you\)/);
+        assert.equal(buddyRows[0].querySelector('button').disabled, true);
+        assert.ok(buddyRows[1].querySelector('.host-mark'), 'host buddy must show .host-mark');
+        assert.equal(buddyRows[1].querySelector('.presence-mark').getAttribute('data-presence'), 'away');
+
+        // Message grouping and name color check
+        const msgItems = app.el('messages').children;
+        assert.equal(msgItems.length, 3);
+        assert.equal(msgItems[0].classList.contains('cont'), false);
+        assert.ok(msgItems[0].querySelector('.from').className.match(/\bnc[0-7]\b/), 'sender name must have nc0-nc7');
+        assert.ok(msgItems[0].querySelector('.bubble-text'), 'message must use .bubble-text');
+        assert.equal(msgItems[1].classList.contains('cont'), true, 'consecutive message within 5 min must have .cont');
+        assert.equal(msgItems[2].classList.contains('own'), true);
+        assert.equal(msgItems[2].querySelector('.from'), null, 'own non-whisper message hides .from');
+
+        // 3. Inline channel-select switches channel
+        const select = app.el('channel-select');
+        assert.equal(select.hidden, false);
+        assert.equal(select.children.length, 2);
+        select.value = 'random';
+        select.dispatchEvent(new app.Event('change'));
+        await flush();
+        assert.match(app.el('channel-subtitle').textContent, /^#random/);
+        assert.equal(app.el('msg-input').getAttribute('placeholder') ?? app.el('msg-input').placeholder, 'Message #random');
+        assert.match(app.el('messages').textContent, /welcome to random/);
+
+        // 4. Floating jump-to-latest when scrolled up
+        const listEl = app.el('messages');
+        listEl.scrollHeight = 600;
+        listEl.clientHeight = 200;
+        listEl.scrollTop = 100;
+        es.emit('message', { id: 'r2', from: 'Alice', text: 'new while scrolled up', time: t0 + 120_000, channelId: 'random' });
+        assert.equal(listEl.scrollTop, 100, 'scrollTop must stay at user reading position');
+        assert.equal(app.el('jump-latest').hidden, false);
+        assert.equal(app.el('jump-unread').textContent, '1');
+
+        app.el('jump-latest').click();
+        assert.equal(app.el('jump-latest').hidden, true);
+        assert.equal(listEl.scrollTop, listEl.scrollHeight);
+    } finally {
+        app.mocks.restore();
+    }
 });
