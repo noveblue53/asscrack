@@ -68,6 +68,7 @@ function saveWindowState(profile, state) {
 // The room channels of music-ipc.mjs that this window can also call, and the channel of this window for each.
 export const WINDOW_CHANNELS = Object.freeze({
     'asscrack:music-state': 'asscrack:music-window-state',
+    'asscrack:music-listen': 'asscrack:music-window-listen',
     'asscrack:music-add': 'asscrack:music-window-add',
     'asscrack:music-add-files': 'asscrack:music-window-add-files',
     'asscrack:music-folder': 'asscrack:music-window-folder',

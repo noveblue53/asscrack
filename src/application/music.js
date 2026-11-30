@@ -43,10 +43,7 @@
     const listeners = [];
 
     const voiceState = () => window.voice?.state?.() ?? { inVoice: false, deafened: false };
-    const canHear = () => {
-        const v = voiceState();
-        return v.inVoice === true && v.deafened !== true;
-    };
+    const canHear = () => view?.tunedIn === true && voiceState().deafened !== true;
     const changed = () => { for (const fn of listeners) { try { fn(); } catch (err) { console.warn('music onChange failed:', err); } } };
 
     // ---- Audio objects ----
@@ -311,7 +308,7 @@
 
     function update() {
         const hear = canHear();
-        const active = Boolean(view?.dj) && voiceState().inVoice === true;
+        const active = Boolean(view?.dj) && (view.tunedIn === true || view.mine === true);
         if (!active) {
             if (context) closeAudio();
             changed();

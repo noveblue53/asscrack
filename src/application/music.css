@@ -1,11 +1,11 @@
-/* Room music (music-ui.js): the music bar above the composer, in voice only. */
+/* Room music (music-ui.js): the jukebox strip at the top of chat. */
 #music-bar {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
   max-height: 45vh;
-  margin: 0 6px 4px;
+  margin: 4px 6px 2px;
   padding: 5px 8px;
   border: 1px solid var(--line, #9fb6cc);
   border-radius: 6px;
@@ -15,11 +15,28 @@
   overflow-y: auto;
 }
 #music-bar[hidden] { display: none; }
-#music-bar .music-now { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+#music-bar .music-now { display: flex; gap: 8px; align-items: center; min-width: 0; }
+#music-bar .music-marquee { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 #music-bar .music-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-soft, #5b7a99); opacity: 0.4; }
 #music-bar.active .music-dot { background: var(--accent, #2f7fd0); opacity: 1; }
-#music-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-#music-meta { color: var(--ink-soft, #5b7a99); white-space: nowrap; }
+#music-title { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#music-title.scrolling {
+  display: inline-block;
+  overflow: visible;
+  text-overflow: clip;
+  animation: music-marquee var(--marquee-duration, 8s) linear infinite alternate;
+}
+#music-bar .music-marquee:hover #music-title.scrolling { animation-play-state: paused; }
+@keyframes music-marquee {
+  0%, 15% { transform: translateX(0); }
+  85%, 100% { transform: translateX(var(--marquee-distance, 0px)); }
+}
+#music-meta { flex: 0 0 auto; color: var(--ink-soft, #5b7a99); white-space: nowrap; }
+#music-listen[aria-pressed="true"] {
+  border-color: var(--accent, #2f7fd0);
+  color: var(--accent, #2f7fd0);
+  font-weight: 700;
+}
 #music-bar .music-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 #music-bar .music-volume { display: inline-flex; gap: 4px; align-items: center; }
 #music-volume { width: 90px; }

@@ -10,6 +10,7 @@ const listen = channel => callback => {
 contextBridge.exposeInMainWorld('asscrack', {
     musicWindow: true,
     getMusic: () => ipcRenderer.invoke('asscrack:music-window-state'),
+    musicListen: tuned => ipcRenderer.invoke('asscrack:music-window-listen', tuned === true),
     onMusic: listen('asscrack:music-window-view'),
     onMusicNotice: listen('asscrack:music-window-notice'),
     musicAdd: value => ipcRenderer.invoke('asscrack:music-window-add', text(value)),

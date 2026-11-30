@@ -17,7 +17,9 @@
     const bar = byId('music-bar');
     if (!bar) return;
     const title = byId('music-title');
+    const marquee = title?.parentElement?.classList?.contains('music-marquee') ? title.parentElement : null;
     const meta = byId('music-meta');
+    const listenButton = byId('music-listen');
     const pauseButton = byId('music-pause');
     const skipButton = byId('music-skip');
     const stopButton = byId('music-stop');
@@ -43,7 +45,8 @@
     let view = null;
     let statusTimer = null;
     let popoutOpen = false;
-    // The remembered pop-out window opens one time in each voice session.
+    let manualOpen = false;
+    // The remembered pop-out window opens one time in each tuned-in session.
     let reopenTried = false;
     const settings = () => window.music.settings?.() ?? {};
 
@@ -74,23 +77,44 @@
         return el;
     }
 
+    function updateMarquee() {
+        if (windowMode || !title || !marquee) return;
+        const overflow = title.scrollWidth - marquee.clientWidth;
+        if (overflow > 2) {
+            const distance = overflow + 12;
+            const duration = Math.max(4, Math.min(20, distance / 28)).toFixed(2);
+            title.style?.setProperty('--marquee-distance', `-${distance}px`);
+            title.style?.setProperty('--marquee-duration', `${duration}s`);
+            title.classList?.add('scrolling');
+        } else {
+            title.classList?.remove('scrolling');
+            title.style?.removeProperty('--marquee-distance');
+            title.style?.removeProperty('--marquee-duration');
+        }
+    }
+
     // The layout of the room window. Gives true when the bar shows.
-    function layout(inVoice) {
+    function layout() {
         const s = settings();
         if (windowMode) {
             bar.hidden = false;
-            return true;
+            return { shown: true, collapsed: false, autoCollapsed: false };
         }
+        const inRoom = Boolean(view);
+        const active = Boolean(view?.dj);
+        const tunedIn = view?.tunedIn === true;
         const hidden = s.hidden === true;
-        bar.hidden = !inVoice || hidden;
-        const collapsed = !bar.hidden && (s.collapsed === true || popoutOpen);
+        bar.hidden = !inRoom || hidden || (!active && !tunedIn && !manualOpen);
+        const autoCollapsed = active && !tunedIn && !manualOpen;
+        const collapsed = !bar.hidden && (autoCollapsed || s.collapsed === true || popoutOpen);
         bar.classList.toggle('collapsed', collapsed);
         if (collapseButton) {
             collapseButton.hidden = popoutOpen;
-            collapseButton.textContent = collapsed ? '▸' : '▾';
-            collapseButton.setAttribute('aria-expanded', String(!collapsed));
-            collapseButton.setAttribute('aria-label', collapsed ? 'Expand' : 'Collapse');
-            collapseButton.title = collapsed ? 'Expand' : 'Collapse';
+            const showExpand = autoCollapsed || collapsed;
+            collapseButton.textContent = showExpand ? '▸' : '▾';
+            collapseButton.setAttribute('aria-expanded', String(!showExpand));
+            collapseButton.setAttribute('aria-label', showExpand ? 'Expand' : 'Collapse');
+            collapseButton.title = showExpand ? 'Expand' : 'Collapse';
         }
         if (popoutButton) {
             popoutButton.setAttribute('aria-pressed', String(popoutOpen));
@@ -98,49 +122,58 @@
             popoutButton.title = popoutOpen ? 'Pop in' : 'Pop out';
         }
         if (mark) {
-            mark.hidden = !inVoice || !hidden;
+            mark.hidden = !inRoom || !bar.hidden;
             mark.textContent = view?.now ? `Music: ${view.now.title}` : 'Music';
         }
-        viewItem?.setAttribute('aria-checked', String(!hidden));
-        if (!inVoice) reopenTried = false;
+        viewItem?.setAttribute('aria-checked', String(!bar.hidden));
+        if (!tunedIn) reopenTried = false;
         else if (s.popout === true && !popoutOpen && !reopenTried) {
             reopenTried = true;
             void run(() => api.musicPopout?.(true));
         }
-        return !bar.hidden;
+        return { shown: !bar.hidden, collapsed, autoCollapsed };
     }
 
     function render() {
-        const inVoice = view?.inVoice === true;
-        const shown = layout(inVoice);
+        const inRoom = Boolean(view);
+        const { shown, collapsed } = layout();
         if (visualizer) visualizer.value = settings().visualizer ?? 'spectrum';
         bar.dispatchEvent(new Event('musiclayout'));
         if (!shown) return;
-        if (!inVoice) {
-            // The pop-out window out of voice.
+        if (!inRoom) {
             bar.classList.remove('active');
-            title.textContent = 'Not in voice';
+            title.textContent = 'Not in a room';
             meta.textContent = '';
+            if (listenButton) listenButton.hidden = true;
             for (const button of [pauseButton, skipButton, stopButton]) button.hidden = true;
             count.textContent = '';
             count.hidden = true;
             list.replaceChildren();
+            updateMarquee();
             return;
         }
         const active = Boolean(view.dj);
         const mine = view.mine === true;
+        const tunedIn = view.tunedIn === true;
         bar.classList.toggle('active', active && Boolean(view.now));
         title.textContent = view.now ? view.now.title : active ? 'Waiting for the next track' : 'No music';
         const parts = [];
         if (active) parts.push(`DJ ${nameOf(view.dj)}`);
         if (view.now?.dur) parts.push(core.clock(view.now.dur));
+        if (view.listeners > 0) parts.push(`${view.listeners} listening`);
         if (active && view.yt === false) parts.push('YouTube unavailable');
         if (mine && view.adding) parts.push('Adding…');
         meta.textContent = parts.join(' · ');
-        pauseButton.hidden = !view.now;
+        if (listenButton) {
+            listenButton.hidden = !active && !tunedIn;
+            listenButton.textContent = tunedIn ? 'Tuned in' : 'Tune in';
+            listenButton.setAttribute('aria-pressed', String(tunedIn));
+        }
+        const showTransport = Boolean(view.now) && (tunedIn || !collapsed);
+        pauseButton.hidden = !showTransport;
         pauseButton.textContent = view.paused ? 'Play' : 'Pause';
         pauseButton.setAttribute('aria-pressed', String(view.paused === true));
-        skipButton.hidden = !view.now;
+        skipButton.hidden = !showTransport;
         stopButton.hidden = !mine;
         count.textContent = view.queue.length ? String(view.queue.length) : '';
         // 1.0.6: an empty badge (.count has a min-width and a background) drew a dark box at the right of Queue.
@@ -179,10 +212,12 @@
             return row;
         }));
         if (!view.queue.length) list.append(element('li', 'music-empty', 'Queue empty'));
+        updateMarquee();
     }
 
     function apply(next) {
         view = next ?? null;
+        if (!view) manualOpen = false;
         render();
     }
 
@@ -216,6 +251,7 @@
         event.preventDefault();
         if (await addLink(link.value)) link.value = '';
     });
+    listenButton?.addEventListener('click', () => run(() => api.musicListen?.(!(view?.tunedIn === true))));
     pauseButton.addEventListener('click', () => run(() => api.musicPause(!view?.paused)));
     skipButton.addEventListener('click', () => run(() => api.musicSkip()));
     stopButton.addEventListener('click', () => run(() => api.musicStop()));
@@ -223,12 +259,32 @@
         const result = await run(() => api.musicAddFiles());
         if (result?.ok && result.count) setStatus(result.count > 1 ? `Added ${result.count} files.` : 'Added.');
     });
-    collapseButton?.addEventListener('click', () => { void window.music.setSettings({ collapsed: !(settings().collapsed === true) }); });
+    collapseButton?.addEventListener('click', () => {
+        if (Boolean(view?.dj) && view?.tunedIn !== true && !manualOpen) {
+            manualOpen = true;
+            void window.music.setSettings({ collapsed: false });
+            render();
+            return;
+        }
+        void window.music.setSettings({ collapsed: !(settings().collapsed === true) });
+    });
     popoutButton?.addEventListener('click', () => { void run(() => api.musicPopout?.(!popoutOpen)); });
     visualizer?.addEventListener('change', () => { void window.music.setSettings({ visualizer: visualizer.value }); });
-    mark?.addEventListener('click', () => { void window.music.setSettings({ hidden: false }); });
+    mark?.addEventListener('click', () => {
+        manualOpen = true;
+        if (settings().hidden === true) void window.music.setSettings({ hidden: false });
+        else render();
+    });
     // View > Music player (layout.js).
-    function toggleHidden() { return window.music.setSettings({ hidden: !(settings().hidden === true) }); }
+    function toggleHidden() {
+        if (bar.hidden) {
+            manualOpen = true;
+            return window.music.setSettings({ hidden: false });
+        }
+        manualOpen = false;
+        return window.music.setSettings({ hidden: true });
+    }
+    if (!windowMode) window.addEventListener('resize', updateMarquee);
     queueToggle.addEventListener('click', () => {
         queuePanel.hidden = !queuePanel.hidden;
         queueToggle.setAttribute('aria-expanded', String(!queuePanel.hidden));
@@ -324,7 +380,7 @@
         return (async () => {
             if (parsed.name === 'play' && parsed.link) return addLink(parsed.link);
             if (parsed.name !== 'queue' && !view?.now) {
-                setStatus(view?.inVoice ? 'No music.' : 'Join voice first.');
+                setStatus('No music.');
                 return true;
             }
             if (parsed.name === 'play') return Boolean(await run(() => api.musicPause(false)));

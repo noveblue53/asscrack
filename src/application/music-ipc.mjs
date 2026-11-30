@@ -76,14 +76,14 @@ export function attachMusic({ handle, on, getNode, getWindow = () => null, dialo
     }
 
     control('asscrack:music-state', () => getNode()?.music?.state() ?? null);
+    control('asscrack:music-listen', (_event, tuned) => node().setTunedIn(tuned === true));
 
     control('asscrack:music-add', async (_event, text) => {
         const parsed = parseMusicInput(String(text ?? ''));
         if (parsed.error) return { ok: false, kind: parsed.error };
         let request = parsed;
         if (parsed.query || parsed.spotify) {
-            const m = node();
-            if (m.state?.()?.inVoice === false) throw Object.assign(new Error('Join voice first.'), { user: true });
+            node();
             try {
                 request = parsed.spotify
                     ? await youtube.resolveSpotify(parsed.spotify)

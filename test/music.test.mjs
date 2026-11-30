@@ -11,11 +11,8 @@ const V3 = 'jNQXAC9IVRw'
 const LIST = 'PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG'
 
 // A room of music modules. ids: the peer IDs (the order is not the sort order). Each peer has a session with each
-// other peer. setVoice(id, inVoice, channel) changes the voice state that all modules see.
+// other peer.
 function harness(ids, { resolve, allowAdd } = {}) {
-    // voice: what the other nodes know; selfVoice: what a node knows of itself (it changes first, MU-4).
-    const voice = new Map()
-    const selfVoice = new Map()
     const queue = []
     const notices = []
     const views = new Map()
@@ -37,8 +34,6 @@ function harness(ids, { resolve, allowAdd } = {}) {
             changed: view => views.set(id, view),
             notice: value => notices.push({ at: id, ...value }),
             trackDone: value => tracks.push({ at: id, ...value }),
-            voiceOf: p => (p === id ? selfVoice.get(p) : voice.get(p)) ?? { inVoice: false, channel: null },
-            voicePeers: () => ids.filter(p => voice.get(p)?.inVoice),
             resolve: fakeResolve,
             allowAdd,
             newId: () => ((n + 1) * 0x1000000 + ++counter).toString(16).padStart(16, '0'),
@@ -56,18 +51,12 @@ function harness(ids, { resolve, allowAdd } = {}) {
             await new Promise(resolve => setImmediate(resolve))
         }
     }
-    // The node changes its own state and sends its lines first, then the others get its voice line (node.mjs setVoice).
-    async function setVoice(id, inVoice, channel = 'general') {
-        const value = { inVoice, channel: inVoice ? channel : null }
-        selfVoice.set(id, value)
-        modules.get(id).voiceChanged()
-        await flush()
-        voice.set(id, value)
-        for (const [p, m] of modules) if (p !== id) m.voiceChanged()
+    async function tune(id, tuned) {
+        modules.get(id).setTunedIn(tuned)
         await flush()
     }
-    return { m: id => modules.get(id), flush, setVoice, notices, views, resolved, queue, tracks,
-        tick: ms => { clock += ms }, leave: id => { voice.delete(id); selfVoice.delete(id); for (const [p, m] of modules) if (p !== id) m.peerLeft(id) } }
+    return { m: id => modules.get(id), flush, tune, notices, views, resolved, queue, tracks,
+        tick: ms => { clock += ms }, leave: id => { for (const [p, m] of modules) if (p !== id) m.peerLeft(id) } }
 }
 
 test('link parser: video and playlist links give only the ID', () => {
@@ -157,35 +146,31 @@ test('music line: IDs, limits and titles', () => {
     assert.equal(musicTitle(5), null)
     assert.equal(parseMusicLine({ type: 'music', v: 1, op: 'notice', kind: 'other' }), null)
     assert.equal(parseMusicLine({ type: 'music', v: 1, op: 'pause', paused: 'yes' }), null)
+    assert.deepEqual(parseMusicLine({ type: 'music', v: 1, op: 'listen', tuned: true }), { op: 'listen', tuned: true })
+    assert.equal(parseMusicLine({ type: 'music', v: 1, op: 'listen', tuned: 'yes' }), null)
 })
 
-test('the first member who adds is the DJ; a member add goes to the DJ, which resolves it', async () => {
+test('the first member who adds is the DJ; untuned members see now playing; adding tunes in', async () => {
     const h = harness(['pB', 'pA', 'pC'])
-    for (const id of ['pA', 'pB', 'pC']) await h.setVoice(id, true)
-    // Not in voice: no add.
-    const outside = harness(['pX'])
-    await assert.rejects(outside.m('pX').add({ video: V1 }), /Join voice first/)
     assert.equal((await h.m('pB').add({ video: V1 })).ok, true)
     await h.flush()
     assert.equal(h.m('pB').state().mine, true)
+    assert.equal(h.m('pB').state().tunedIn, true)
     assert.equal(h.m('pA').state().dj, 'pB')
+    assert.equal(h.m('pA').state().tunedIn, false, 'pA sees the jukebox without tuning in')
     assert.equal(h.m('pA').state().now.video, V1)
-    // A member add: the line goes to the DJ, the DJ resolves it, all members see the queue.
+    assert.equal(h.m('pA').state().listeners, 1)
+    // A member add: tunes pC in, goes to the DJ, the DJ resolves it, all members see the queue.
     assert.deepEqual(await h.m('pC').add({ video: V2 }), { ok: true, sent: true })
     await h.flush()
+    assert.equal(h.m('pC').state().tunedIn, true)
+    assert.equal(h.m('pA').state().listeners, 2)
     assert.deepEqual(h.resolved.map(r => r.video), [V1, V2], 'only the DJ resolves')
     for (const id of ['pA', 'pB', 'pC']) assert.deepEqual(h.m(id).state().queue.map(x => [x.video, x.by]), [[V2, 'pC']])
-    // A member in a different channel cannot add to this DJ.
-    await h.setVoice('pA', true, 'other')
-    await h.m('pA').add({ video: V3 })
-    await h.flush()
-    assert.equal(h.m('pA').state().mine, true, 'pA is the DJ of its own channel')
-    assert.equal(h.m('pB').state().queue.length, 1, 'the queue of pB did not change')
 })
 
 test('only the DJ adds files and moves items; a member removes only its own items; skip needs the current item', async () => {
     const h = harness(['pA', 'pB', 'pC'])
-    for (const id of ['pA', 'pB', 'pC']) await h.setVoice(id, true)
     h.m('pA').addLocal([{ title: 'song.mp3', local: 'k1' }, { title: 'two.flac', local: 'k2' }])
     await h.flush()
     assert.equal(h.m('pA').playing().local, 'k1', 'the DJ has the local key')
@@ -222,8 +207,6 @@ test('only the DJ adds files and moves items; a member removes only its own item
 
 test('limits: 100 items in the queue, 50 videos of a playlist, a full notice for the requester', async () => {
     const h = harness(['pA', 'pB'])
-    await h.setVoice('pA', true)
-    await h.setVoice('pB', true)
     await h.m('pA').add({ list: LIST })
     await h.flush()
     // One item plays, 49 wait.
@@ -246,8 +229,8 @@ test('limits: the add rate limit of the DJ and at most 4 resolves at the same ti
         resolve: async request => { calls++; await gate; return [{ video: request.video, title: 't', dur: 1 }] },
         allowAdd: (() => { let n = 0; return () => ++n <= 6 })()
     })
-    await h.setVoice('pA', true)
-    await h.setVoice('pB', true)
+    await h.tune('pA', true)
+    await h.tune('pB', true)
     void h.m('pA').add({ video: V1 })
     await h.flush()
     for (let i = 0; i < 8; i++) await h.m('pB').add({ video: V2 })
@@ -259,10 +242,10 @@ test('limits: the add rate limit of the DJ and at most 4 resolves at the same ti
     assert.equal(h.m('pB').state().adding, 0)
 })
 
-test('hand-over: the DJ leaves voice; the smallest peer ID in its channel continues with the YouTube items and the position', async () => {
+test('hand-over: the DJ tunes out; the smallest tuned-in peer ID continues with the YouTube items and the position', async () => {
     const h = harness(['pD', 'pC', 'pB', 'pE'])
-    for (const id of ['pD', 'pC', 'pB']) await h.setVoice(id, true)
-    await h.setVoice('pE', true, 'other')
+    for (const id of ['pD', 'pC', 'pB']) await h.tune(id, true)
+    // pE is NOT tuned in (smaller than pC, but must not take over).
     await h.m('pD').add({ video: V1 })
     h.m('pD').addLocal([{ title: 'local.mp3', local: 'k1' }])
     await h.m('pD').add({ video: V2 })
@@ -273,22 +256,23 @@ test('hand-over: the DJ leaves voice; the smallest peer ID in its channel contin
     h.m('pD').pause(false)
     await h.flush()
     h.tick(5000)
-    // The DJ leaves voice: pB (smaller than pC; pE is in a different channel) is the next DJ.
-    await h.setVoice('pD', false)
+    // The DJ tunes out: pB (smallest tuned-in peer; pE is not tuned in) is the next DJ.
+    await h.tune('pD', false)
     await h.flush()
     assert.equal(h.m('pB').state().mine, true, 'pB is the DJ')
     assert.equal(h.m('pC').state().dj, 'pB')
-    assert.equal(h.m('pE').state().dj, null, 'nothing changes in the other channel')
+    assert.equal(h.m('pE').state().dj, 'pB', 'untuned pE sees the new DJ')
+    assert.equal(h.m('pE').state().mine, false, 'untuned pE does not become DJ')
     const view = h.m('pB').state()
     assert.equal(view.now.id, firstId, 'the same track continues')
     assert.ok(view.pos >= 44 && view.pos <= 46, `position ${view.pos} near 45 s`)
     assert.deepEqual(view.queue.map(x => x.video), [V2], 'the local file of the old DJ is not taken')
-    assert.equal(h.m('pD').state().dj, null)
+    assert.equal(h.m('pD').state().tunedIn, false)
 })
 
 test('hand-over: a DJ that goes away with no line; a Stop of the DJ ends the music with no hand-over', async () => {
     const h = harness(['pA', 'pB', 'pC'])
-    for (const id of ['pA', 'pB', 'pC']) await h.setVoice(id, true)
+    for (const id of ['pA', 'pB', 'pC']) await h.tune(id, true)
     await h.m('pC').add({ video: V1 })
     await h.flush()
     h.leave('pC')
@@ -302,10 +286,8 @@ test('hand-over: a DJ that goes away with no line; a Stop of the DJ ends the mus
     assert.throws(() => h.m('pB').stop(), /Only the DJ/)
 })
 
-test('two DJs in one channel: the larger peer ID gives its YouTube items to the smaller one', async () => {
+test('two DJs in one room: the larger peer ID gives its YouTube items to the smaller one', async () => {
     const h = harness(['pA', 'pB'])
-    await h.setVoice('pA', true)
-    await h.setVoice('pB', true)
     // Both add before a state line arrives.
     await h.m('pB').add({ video: V1 })
     await h.m('pA').add({ video: V2 })
@@ -324,8 +306,6 @@ test('a refused video gives a notice and the next item plays; with no YouTube so
             return [{ video: request.video, title: 't', dur: 10 }]
         }
     })
-    await h.setVoice('pA', true)
-    await h.setVoice('pB', true)
     await h.m('pA').add({ video: V1 })
     await h.m('pA').add({ video: V2 })
     await h.flush()
@@ -349,8 +329,6 @@ test('a refused video gives a notice and the next item plays; with no YouTube so
 
 test('journal hook: the DJ reports the end, a skip (also of a member), an error and a Stop, with no title', async () => {
     const h = harness(['pA', 'pB'])
-    await h.setVoice('pA', true)
-    await h.setVoice('pB', true)
     h.m('pA').addLocal([{ title: 'one', local: 'k1' }, { title: 'two', local: 'k2' }, { title: 'three', local: 'k3' }])
     await h.m('pA').add({ video: V1 })
     await h.flush()

@@ -420,13 +420,12 @@ test('Spotify resolution: uses YTMusic with duration match, falls back to offici
     await assert.rejects(hungFetch.resolveSpotify(SP), err => err.kind === 'unavailable');
 });
 
-test('music IPC: plaintext search and Spotify track links resolve to video IDs only; out-of-voice fails fast', async () => {
+test('music IPC: plaintext search and Spotify track links resolve to video IDs only without voice', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'music-ipc-search-'));
     try {
         const SP = '4cOdK2wGLETKBW3PvgPWqT';
         const handlers = new Map();
         const adds = [];
-        let inVoice = true;
         const { lib } = fakeLibrary({
             searchResults: { videos: [{ video_id: V1, is_live: false }] },
             musicSearchResults: { songs: { contents: [{ id: V1, duration: { seconds: 212 } }] } }
@@ -435,11 +434,10 @@ test('music IPC: plaintext search and Spotify track links resolve to video IDs o
             + JSON.stringify({ props: { pageProps: { state: { data: { entity: {
                 name: 'Never Gonna Give You Up', artists: [{ name: 'Rick Astley' }], duration: 212000
             } } } } } }) + '</script></html>';
-        let fetchCalls = 0;
         const fakeNode = {
             music: {
                 add: async request => { adds.push(request); return { ok: true, sent: true }; },
-                state: () => ({ inVoice }),
+                state: () => ({ tunedIn: false }),
                 playing: () => null, failed: () => {}, ended: () => {}
             }
         };
@@ -452,7 +450,7 @@ test('music IPC: plaintext search and Spotify track links resolve to video IDs o
             settingsFile: () => path.join(dir, 'music-settings.json'),
             evaluate: async () => ({}),
             loadYouTube: async () => lib,
-            fetch: async () => { fetchCalls++; return new Response(nextHtml, { status: 200 }); }
+            fetch: async () => new Response(nextHtml, { status: 200 })
         });
         const call = (channel, ...args) => handlers.get(channel)({}, ...args);
 
@@ -460,12 +458,6 @@ test('music IPC: plaintext search and Spotify track links resolve to video IDs o
         assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/track/${SP}`), { ok: true, sent: true });
         assert.deepEqual(adds, [{ video: V1 }, { video: V1 }], 'only validated video IDs go to node.music.add');
         assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/playlist/${SP}`), { ok: false, kind: 'spotify' });
-
-        // Out of voice fails fast without calling Spotify or YouTube.
-        inVoice = false;
-        const beforeFetch = fetchCalls;
-        await assert.rejects(call('asscrack:music-add', `https://open.spotify.com/track/${SP}`), err => /Join voice first/.test(err.message));
-        assert.equal(fetchCalls, beforeFetch);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
