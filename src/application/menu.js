@@ -32,6 +32,8 @@
         'watch-screen': 'Watch screen',
         'show-on-map': 'Show on map',
         'copy-message': 'Copy message',
+        'edit-message': 'Edit',
+        'delete-message': 'Delete',
         'open-link': 'Open link',
         'view-image': 'View image',
         'copy-image': 'Copy image',
@@ -94,11 +96,14 @@
             case 'message':
                 // quotable: the window can take a quote now (renderer.js rowInfo).
                 // localOnly: the line has "Only on this computer" (gap B3).
+                if (info.deleted) return [];
                 if (target === 'viewer') return imageActions(info);
+                const ownEdit = info.ownEditable ? ['edit-message', 'delete-message'] : [];
                 if (target === 'image' && info.image) {
-                    return [...imageActions(info), 'view-image', ...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
+                if (target === 'image' && info.image) {
+                    return [...imageActions(info), 'view-image', ...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...ownEdit, ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
                 }
-                return [...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.image ? ['view-image', ...imageActions(info)] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
+                return [...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...ownEdit, ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.image ? ['view-image', ...imageActions(info)] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
             case 'friend':
                 return ['friend-open', ...(info.join ? ['friend-join'] : []), ...(info.invite ? ['friend-invite'] : []), 'friend-rename', 'friend-remove', 'friend-block'];
             case 'offer':

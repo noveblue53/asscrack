@@ -474,7 +474,8 @@
             showChat(String(room.userName ?? ''), String(room.name ?? ''));
             for (const line of lines ?? []) {
                 if (line.id) savedMessageIds.add(String(line.id));
-                addMessage(line.from, line.text, line.time, line.own === true, line.id, line.peerId ?? null, line.channelId, line.attachment);
+                addMessage(line.from, line.text, line.time, line.own === true, line.id, line.peerId ?? null, line.channelId, line.attachment,
+                    { edited: line.edited === true, deleted: line.deleted === true });
             }
             window.transcriptNotes?.restore(notes);
             if (lines) {
