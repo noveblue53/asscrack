@@ -1029,6 +1029,21 @@ body.map-open #map-panel {
   width: 100%;
   height: 100%;
   user-select: none;
+  touch-action: none;
+}
+
+#node-map .nm-node {
+  cursor: grab;
+  touch-action: none;
+}
+
+#node-map svg[data-dragging="true"],
+#node-map .nm-node[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+#node-map .nm-node[data-dragging="true"] .nm-body {
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
 }
 
 .nm-edge {
@@ -1109,6 +1124,19 @@ body.map-open #map-panel {
 .nm-letter {
   fill: #ffffff;
   font: 700 13px var(--font-title);
+}
+
+.nm-avatar {
+  display: none;
+  pointer-events: none;
+}
+
+.nm-node[data-avatar="true"] .nm-avatar {
+  display: inline;
+}
+
+.nm-node[data-avatar="true"] .nm-letter {
+  display: none;
 }
 
 /* The ring of the own node. */

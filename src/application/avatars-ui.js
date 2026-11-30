@@ -100,6 +100,7 @@
         view = { self: next.self ?? null, peers: next.peers ?? {}, devices: next.devices ?? {} };
         applyAll();
         showOwn();
+        window.nodeMap?.setAvatars?.(view);
     }
     api.onAvatars?.(update);
     Promise.resolve(api.getAvatars()).then(update).catch(() => {});

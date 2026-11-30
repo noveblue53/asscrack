@@ -33,13 +33,18 @@
 (function () {
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const NODE_R = 17;
-    const MOVE_MS = 280;
     const COLOR_RE = /^nc[0-7]$/;
+    const AVATAR_HASH_RE = /^[0-9a-f]{64}$/;
+    const DRAG_THRESHOLD = 4;
+    const SPRING_K = 140;
+    const DAMPING = 10;
+    const BUMP_DIST = NODE_R * 2.8;
+    const MAX_THROW_SPEED = 180;
 
     const container = document.getElementById('node-map');
     const legend = document.getElementById('map-legend');
     if (!container) {
-        window.nodeMap = { update() {}, highlight() { return false; }, select() {}, setOpen() {}, feedTraffic() {} };
+        window.nodeMap = { update() {}, highlight() { return false; }, select() {}, setOpen() {}, feedTraffic() {}, setAvatars() {}, resetLayout() {} };
         return;
     }
 
@@ -82,8 +87,10 @@
         g.append(stop(0, core, 1), stop(0.5, edge, 0.85), stop(1, edge, 0));
         return g;
     }
+    const avatarClip = svgEl('clipPath', { id: 'nm-avatar-clip' });
+    avatarClip.append(svgEl('circle', { cx: 0, cy: 0, r: NODE_R - 1 }));
     defs.append(
-        gloss, shade, gold, arrow, screenArrow, musicArrow,
+        gloss, shade, gold, arrow, screenArrow, musicArrow, avatarClip,
         pulseGradient('nm-pulse-voice', '#d9ffd0', '#35d41a'),
         pulseGradient('nm-pulse-music', '#fff3c4', '#f59e0b'),
         pulseGradient('nm-pulse-screen', '#d6fbff', '#06b6d4'),
@@ -109,7 +116,10 @@
     let width = 0;
     let height = 0;
     let frame = 0; // the pending requestAnimationFrame ID, 0 when there is no motion
-    let moveStart = 0;
+    let lastPhysicsAt = 0;
+    let avatarView = { self: null, peers: {} };
+    let drag = null;
+    let suppressClickNode = null;
 
     function noMotion() {
         return document.hidden || reducedMotion.matches;
@@ -237,7 +247,13 @@
             if (group.classList.contains('self')) window.roomActions?.editAvailability();
             else window.peerInspector?.open(id);
         }
-        group.addEventListener('click', activate);
+        group.addEventListener('click', () => {
+            if (suppressClickNode === id) {
+                suppressClickNode = null;
+                return;
+            }
+            activate();
+        });
         group.addEventListener('keydown', e => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -253,6 +269,16 @@
         const orbShade = svgEl('circle', { class: 'nm-orb-light', r: NODE_R, fill: 'url(#nm-shade)' });
         const orbGloss = svgEl('circle', { class: 'nm-orb-light', r: NODE_R, fill: 'url(#nm-gloss)' });
         const letter = svgEl('text', { class: 'nm-letter', 'text-anchor': 'middle', dy: '0.35em' });
+        const avatar = svgEl('image', {
+            class: 'nm-avatar',
+            x: -(NODE_R - 1),
+            y: -(NODE_R - 1),
+            width: (NODE_R - 1) * 2,
+            height: (NODE_R - 1) * 2,
+            preserveAspectRatio: 'xMidYMid slice',
+            'clip-path': 'url(#nm-avatar-clip)',
+            'pointer-events': 'none'
+        });
         const voiceDot = svgEl('circle', { class: 'nm-voice-dot', r: 4.5, cx: NODE_R * 0.72, cy: NODE_R * 0.72 });
         const label = svgEl('text', { class: 'nm-name', 'text-anchor': 'middle' });
         const fullBadge = svgEl('g', { class: 'nm-full-badge', transform: `translate(${-NODE_R - 6} ${-NODE_R + 2})` });
@@ -265,10 +291,23 @@
         const badgeText = svgEl('text', { 'text-anchor': 'middle', x: 0 });
         badgeText.textContent = 'RELAY';
         badge.append(badgeBox, badgeText);
-        body.append(title, pulse, halo, orb, orbShade, orbGloss, letter, voiceDot, label, badge, fullBadge);
+        body.append(title, pulse, halo, orb, orbShade, orbGloss, letter, avatar, voiceDot, label, badge, fullBadge);
         group.append(body);
         nodeLayer.append(group);
-        return { id, group, title, letter, label, badge, badgeBox, badgeText, view: '', placed: false, up: null, host: false, x: 0, y: 0, fromX: 0, fromY: 0, toX: 0, toY: 0 };
+        const node = {
+            id, group, title, letter, avatar, label, badge, badgeBox, badgeText,
+            view: '', placed: false, up: null, host: false, self: false,
+            avatarHash: null, avatarFailedHash: null, custom: null,
+            x: 0, y: 0, toX: 0, toY: 0, vx: 0, vy: 0
+        };
+        avatar.addEventListener('error', () => {
+            node.avatarFailedHash = node.avatarHash;
+            node.avatarHash = null;
+            avatar.removeAttribute('href');
+            group.removeAttribute('data-avatar');
+        });
+        group.addEventListener('pointerdown', e => startDrag(node, e));
+        return node;
     }
 
     function shortName(name, max) {
@@ -277,6 +316,7 @@
     }
 
     function showNode(node, data, labelMax) {
+        node.self = data.self;
         const view = JSON.stringify([data, labelMax]);
         if (node.view === view) return;
         node.view = view;
@@ -328,10 +368,45 @@
         }
     }
 
+    function validAvatarHash(value) {
+        return typeof value === 'string' && AVATAR_HASH_RE.test(value) ? value : null;
+    }
+
+    function applyNodeAvatar(node) {
+        const hash = validAvatarHash(node.self ? avatarView.self : avatarView.peers[node.id]);
+        if (!hash) {
+            node.avatarFailedHash = null;
+            node.avatarHash = null;
+            node.avatar.removeAttribute('href');
+            node.group.removeAttribute('data-avatar');
+            return;
+        }
+        if (hash === node.avatarFailedHash) {
+            node.avatarHash = null;
+            node.avatar.removeAttribute('href');
+            node.group.removeAttribute('data-avatar');
+            return;
+        }
+        if (node.avatarHash !== hash) {
+            node.avatarHash = hash;
+            node.avatar.setAttribute('href', `avatar/${hash}`);
+        }
+        node.group.setAttribute('data-avatar', 'true');
+    }
+
+    function setAvatars(next) {
+        avatarView = {
+            self: validAvatarHash(next?.self),
+            peers: next?.peers && typeof next.peers === 'object' ? { ...next.peers } : {}
+        };
+        for (const node of nodes.values()) applyNodeAvatar(node);
+    }
+
     function syncNodes(state) {
         const ids = new Set(state.nodes.map(node => node.id));
         for (const [id, node] of nodes) {
             if (ids.has(id)) continue;
+            if (drag?.node === node) endDrag(false);
             node.group.remove();
             nodes.delete(id);
         }
@@ -344,6 +419,7 @@
                 if (data.id === selected) setSelected(node, true);
             }
             showNode(node, data, labelMax);
+            applyNodeAvatar(node);
         }
         const own = state.nodes.filter(node => node.self).map(node => node.id);
         const others = state.nodes.filter(node => !node.self).map(node => node.id).sort();
@@ -453,9 +529,32 @@
             occupied.sort((a, b) => a - b);
         }
     }
-    function setTargets() {
+    function mapBounds() {
         const w = width > 0 ? width : 320;
         const h = height > 0 ? height : 200;
+        const padX = NODE_R + 24;
+        const padY = NODE_R + 30;
+        return { w, h, padX, padY, usableW: Math.max(1, w - padX * 2), usableH: Math.max(1, h - padY * 2) };
+    }
+
+    function clampPosition(x, y) {
+        const { padX, padY, usableW, usableH } = mapBounds();
+        return {
+            x: Math.min(padX + usableW, Math.max(padX, x)),
+            y: Math.min(padY + usableH, Math.max(padY, y))
+        };
+    }
+
+    function toCustomCoords(x, y) {
+        const { padX, padY, usableW, usableH } = mapBounds();
+        return {
+            rx: Math.min(1, Math.max(0, (x - padX) / usableW)),
+            ry: Math.min(1, Math.max(0, (y - padY) / usableH))
+        };
+    }
+
+    function setTargets() {
+        const { w, h, padX, padY, usableW, usableH } = mapBounds();
         const count = order.length;
         const centerX = w / 2;
         const centerY = h / 2;
@@ -463,6 +562,12 @@
         const radiusX = Math.max(0, Math.min(w / 2 - 52, radiusY * 2.4));
         order.forEach(id => {
             const node = nodes.get(id);
+            if (node.custom) {
+                node.toX = padX + node.custom.rx * usableW;
+                node.toY = padY + node.custom.ry * usableH;
+                placeLabel(node, node.toY < centerY - 12);
+                return;
+            }
             const angle = Math.PI / 2 + node.slot * 2 * Math.PI;
             node.toX = count === 1 ? centerX : centerX + radiusX * Math.cos(angle);
             node.toY = count === 1 ? centerY : centerY + radiusY * Math.sin(angle);
@@ -520,6 +625,7 @@
     function stopMotion() {
         if (frame !== 0) cancelAnimationFrame(frame);
         frame = 0;
+        lastPhysicsAt = 0;
     }
 
     function snap() {
@@ -527,21 +633,54 @@
         for (const node of nodes.values()) {
             node.x = node.toX;
             node.y = node.toY;
+            node.vx = 0;
+            node.vy = 0;
             node.placed = true;
         }
         draw();
     }
 
-    function step(now) {
-        const t = Math.min(1, (now - moveStart) / MOVE_MS);
-        const eased = 1 - Math.pow(1 - t, 3);
+    function stepPhysics(now) {
+        frame = 0;
+        if (noMotion()) {
+            snap();
+            return;
+        }
+        const dt = lastPhysicsAt > 0 ? Math.min(0.033, Math.max(0.001, (now - lastPhysicsAt) / 1000)) : 0.016;
+        lastPhysicsAt = now;
+        const damp = Math.exp(-DAMPING * dt);
+        let active = Boolean(drag?.moved);
         for (const node of nodes.values()) {
-            node.x = node.fromX + (node.toX - node.fromX) * eased;
-            node.y = node.fromY + (node.toY - node.fromY) * eased;
+            if (drag?.moved && drag.node === node) continue;
+            const ax = (node.toX - node.x) * SPRING_K;
+            const ay = (node.toY - node.y) * SPRING_K;
+            node.vx = (node.vx + ax * dt) * damp;
+            node.vy = (node.vy + ay * dt) * damp;
+            node.x += node.vx * dt;
+            node.y += node.vy * dt;
+            if (Math.abs(node.toX - node.x) >= 0.25 || Math.abs(node.toY - node.y) >= 0.25 || Math.hypot(node.vx, node.vy) >= 1.5) {
+                active = true;
+            } else {
+                node.x = node.toX;
+                node.y = node.toY;
+                node.vx = 0;
+                node.vy = 0;
+            }
         }
         draw();
-        // The motion stops at the target positions. There is no frame request after that.
-        frame = t < 1 ? requestAnimationFrame(step) : 0;
+        if (active) frame = requestAnimationFrame(stepPhysics);
+        else lastPhysicsAt = 0;
+    }
+
+    function startPhysics() {
+        if (noMotion()) {
+            snap();
+            return;
+        }
+        if (frame === 0) {
+            lastPhysicsAt = nowMs();
+            frame = requestAnimationFrame(stepPhysics);
+        }
     }
 
     // Put the nodes at the target positions. With move = true, the nodes that are in the picture move there.
@@ -553,21 +692,164 @@
                 // A new node starts at its position. Its start animation is in styles.css.
                 node.x = node.toX;
                 node.y = node.toY;
+                node.vx = 0;
+                node.vy = 0;
                 node.placed = true;
             }
-            node.fromX = node.x;
-            node.fromY = node.y;
             if (Math.abs(node.toX - node.x) > 0.5 || Math.abs(node.toY - node.y) > 0.5) moved = true;
         }
         if (!move || !moved || noMotion()) {
             snap();
             return;
         }
-        stopMotion();
         draw();
-        moveStart = performance.now();
-        frame = requestAnimationFrame(step);
+        startPhysics();
     }
+
+    // ---- Dragging and spring jiggle ----
+
+    function clientToSvg(clientX, clientY) {
+        const { w, h } = mapBounds();
+        const rect = typeof svg.getBoundingClientRect === 'function'
+            ? svg.getBoundingClientRect()
+            : { left: 0, top: 0, width: 0, height: 0 };
+        const scaleX = rect.width > 0 ? w / rect.width : 1;
+        const scaleY = rect.height > 0 ? h / rect.height : 1;
+        return {
+            x: (clientX - (rect.left || 0)) * scaleX,
+            y: (clientY - (rect.top || 0)) * scaleY
+        };
+    }
+
+    function connectedNeighbors(nodeId) {
+        const result = new Set();
+        for (const edge of edges.values()) {
+            if (edge.from === nodeId) {
+                const n = nodes.get(edge.to);
+                if (n) result.add(n);
+            } else if (edge.to === nodeId) {
+                const n = nodes.get(edge.from);
+                if (n) result.add(n);
+            }
+        }
+        return result;
+    }
+
+    function startDrag(node, e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        if (drag) endDrag(false);
+        const pt = clientToSvg(e.clientX ?? 0, e.clientY ?? 0);
+        drag = {
+            node,
+            pointerId: e.pointerId,
+            startClientX: e.clientX ?? 0,
+            startClientY: e.clientY ?? 0,
+            offsetX: node.x - pt.x,
+            offsetY: node.y - pt.y,
+            lastX: node.x,
+            lastY: node.y,
+            lastAt: nowMs(),
+            vx: 0,
+            vy: 0,
+            moved: false
+        };
+    }
+
+    function moveDrag(e) {
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        const clientX = e.clientX ?? 0;
+        const clientY = e.clientY ?? 0;
+        if (!drag.moved) {
+            if (Math.hypot(clientX - drag.startClientX, clientY - drag.startClientY) <= DRAG_THRESHOLD) return;
+            drag.moved = true;
+            drag.node.group.setPointerCapture?.(e.pointerId);
+            drag.node.group.setAttribute('data-dragging', 'true');
+            svg.setAttribute('data-dragging', 'true');
+            nodeLayer.append(drag.node.group);
+            drag.lastAt = nowMs();
+        }
+        const pt = clientToSvg(clientX, clientY);
+        const clamped = clampPosition(pt.x + drag.offsetX, pt.y + drag.offsetY);
+        const now = nowMs();
+        const dt = Math.max(0.008, Math.min(0.05, (now - drag.lastAt) / 1000));
+        const rawVx = (clamped.x - drag.lastX) / dt;
+        const rawVy = (clamped.y - drag.lastY) / dt;
+        drag.vx = drag.vx * 0.5 + rawVx * 0.5;
+        drag.vy = drag.vy * 0.5 + rawVy * 0.5;
+        drag.lastX = clamped.x;
+        drag.lastY = clamped.y;
+        drag.lastAt = now;
+
+        const { h } = mapBounds();
+        drag.node.x = clamped.x;
+        drag.node.y = clamped.y;
+        drag.node.toX = clamped.x;
+        drag.node.toY = clamped.y;
+        drag.node.vx = 0;
+        drag.node.vy = 0;
+        placeLabel(drag.node, clamped.y < h / 2 - 12);
+
+        if (!noMotion()) {
+            const impulseX = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, drag.vx * 0.18));
+            const impulseY = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, drag.vy * 0.18));
+            for (const neighbor of connectedNeighbors(drag.node.id)) {
+                neighbor.vx += impulseX;
+                neighbor.vy += impulseY;
+            }
+            for (const other of nodes.values()) {
+                if (other === drag.node) continue;
+                const dx = other.x - clamped.x;
+                const dy = other.y - clamped.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > 0 && dist < BUMP_DIST) {
+                    const push = ((BUMP_DIST - dist) / BUMP_DIST) * 60;
+                    other.vx += (dx / dist) * push;
+                    other.vy += (dy / dist) * push;
+                }
+            }
+        }
+        draw();
+        if (!noMotion()) startPhysics();
+    }
+
+    function endDrag(commit, e) {
+        if (!drag) return;
+        if (e && e.pointerId !== drag.pointerId) return;
+        const current = drag;
+        drag = null;
+        current.node.group.removeAttribute('data-dragging');
+        svg.removeAttribute('data-dragging');
+        if (current.moved) current.node.group.releasePointerCapture?.(current.pointerId);
+        if (!current.moved || !commit) return;
+        suppressClickNode = current.node.id;
+        const clamped = clampPosition(current.node.x, current.node.y);
+        current.node.custom = toCustomCoords(clamped.x, clamped.y);
+        current.node.x = clamped.x;
+        current.node.y = clamped.y;
+        current.node.toX = clamped.x;
+        current.node.toY = clamped.y;
+        if (!noMotion()) {
+            current.node.vx = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, current.vx * 0.35));
+            current.node.vy = Math.max(-MAX_THROW_SPEED, Math.min(MAX_THROW_SPEED, current.vy * 0.35));
+            startPhysics();
+        } else {
+            current.node.vx = 0;
+            current.node.vy = 0;
+            draw();
+        }
+    }
+
+    function resetLayout() {
+        for (const node of nodes.values()) node.custom = null;
+        layout(true);
+    }
+
+    window.addEventListener('pointermove', moveDrag);
+    window.addEventListener('pointerup', e => endDrag(true, e));
+    window.addEventListener('pointercancel', e => endDrag(false, e));
+    svg.addEventListener('dblclick', e => {
+        if (e.target === svg) resetLayout();
+    });
 
     // ---- Highlight of one node ----
     // The attribute data-highlight is not in the class list, because showNode replaces the class list at each change.
@@ -875,8 +1157,13 @@
         syncPolling();
     }
     document.addEventListener('visibilitychange', showPageState);
-    reducedMotion.addEventListener?.('change', syncPolling);
+    reducedMotion.addEventListener?.('change', () => {
+        if (noMotion()) snap();
+        syncPolling();
+    });
     showPageState();
 
     window.nodeMap = { update, highlight, select, setOpen, feedTraffic };
+    window.nodeMap.setAvatars = setAvatars;
+    window.nodeMap.resetLayout = resetLayout;
 })();
