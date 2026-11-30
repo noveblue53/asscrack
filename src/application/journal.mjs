@@ -406,7 +406,11 @@ export function createJournal({ dir, fsx = fs, now = Date.now, mono = () => perf
     }
 
     function flush() {
-        if (failed || writing) { if (!failed && buffer) schedule(); return writing ?? Promise.resolve(); }
+        if (failed) return Promise.resolve();
+        if (writing) {
+            if (buffer) schedule();
+            return writing.then(() => (buffer && !failed ? flush() : undefined));
+        }
         if (suppressed.size) drainSuppressed();
         if (!buffer) return Promise.resolve();
         const parts = take();

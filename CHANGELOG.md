@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Closeout reliability, mobile icon cache, and dev tooling** (`src/application/journal.mjs`, `src/application/mobile-bridge.mjs`, `src/application/preload.cjs`, `src/application/main.js`, `tools/voice-check.mjs`, `test/room-archive-async.test.mjs`, `.github/workflows/ci.yml`):
+  - Chained `journal.flush()` onto in-flight async writes so `await flush()` drains lines written mid-flush.
+  - Added `Cache-Control: public, max-age=86400` on mobile bridge icon assets (`/logo.svg`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`).
+  - Set `ipcRenderer.setMaxListeners(30)` in `preload.cjs` to eliminate `MaxListenersExceededWarning` on startup, and added `--copy-code-to <file>` for `--profile` test runs in `main.js`.
+  - Promoted `tools/voice-check.mjs`, split heavy PBKDF2 tests into `test/room-archive-async.test.mjs`, and added `.github/workflows/ci.yml`.
+  - Verified (`127.0.0.1` / `this PC`): targeted tests, `npm test`, and `node tools/app-smoke-check.mjs`.
 - **Collapsed transcript connection notes** (`src/application/transcript-notes.js`, `src/application/transcript-notes.css`, `test/transcript-notes.test.mjs`):
   - Collapsed consecutive runs of 3 or more `presence`/`link` notes (join, leave, reconnect, connection lost) into a single expandable summary pill (`▸ N connection updates · HH:MM–HH:MM`) while keeping 1–2 notes, day dividers, and chat messages separate.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/transcript-notes.test.mjs test/presence-lines.test.mjs test/room-link-window.test.mjs` and `npm test`; live Electron check via CDP.

@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+ipcRenderer.setMaxListeners?.(30);
 
 function listen(channel) {
     return callback => {

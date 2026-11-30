@@ -498,12 +498,14 @@ test('mobile bridge: serves /ca.cer, PNG app icons, and /sw.js with Service-Work
             const res = await httpsReq(`${base}${iconPath}`, { ca: certPem });
             assert.equal(res.status, 200, `${iconPath} must return 200`);
             assert.equal(res.headers['content-type'], 'image/png');
+            assert.equal(res.headers['cache-control'], 'public, max-age=86400');
             assert.deepEqual([...res.body.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
         }
 
         const swRes = await httpsReq(`${base}/sw.js`, { ca: certPem });
         assert.equal(swRes.status, 200);
         assert.equal(swRes.headers['content-type'], 'application/javascript; charset=utf-8');
+        assert.equal(swRes.headers['cache-control'], 'no-store');
         assert.equal(swRes.headers['service-worker-allowed'], '/');
     } finally {
         await bridge.stop();
