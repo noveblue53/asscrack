@@ -92,9 +92,10 @@
     async function answer(send) {
         if (!current) return;
         const request = current;
+        let result;
         byId('diag-prompt-send').disabled = true;
         try {
-            const result = await api.diagAnswer(request.id, send, send && byId('diag-prompt-dumps').checked);
+            result = await api.diagAnswer(request.id, send, send && byId('diag-prompt-dumps').checked);
             if (send && !result?.ok) {
                 byId('diag-prompt-status').textContent = result?.reason === 'expired' ? 'Request expired.' : 'Send failed. Try again.';
                 byId('diag-prompt-send').disabled = false;
@@ -107,7 +108,8 @@
         }
         current = null;
         byId('diag-prompt').close();
-        if (send) status(`Sending diagnostics to ${label(request.peerId)}…`);
+        if (send && result?.ok) status(`Sending diagnostics to ${label(request.peerId)}…`);
+        else if (send && result?.reason === 'expired') status('Diagnostics request expired.');
         showNext();
     }
     byId('diag-prompt-send')?.addEventListener('click', () => answer(true));

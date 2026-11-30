@@ -13,6 +13,8 @@ const nativeModules = [
     'uiohook-napi/prebuilds/win32-x64/uiohook-napi.node'
 ];
 const textFile = /\.(?:cjs|css|html|js|json|md|mjs|svg)$/i;
+const APPLICATION_ROOTS = ['src/application', 'src/mobile', 'src/network'];
+const RUNTIME_FILE = /\.(?:cjs|css|html|js|json|mjs|png|svg)$/i;
 const patchedRuntimeVersions = {
     '@libp2p/crypto': '5.2.0',
     '@libp2p/circuit-relay-v2': '4.2.17'
@@ -23,6 +25,12 @@ function run(program, args, options = {}) {
     if (result.error) throw result.error;
     assert.equal(result.status, 0, `${path.basename(program)} failed:\n${result.stdout}\n${result.stderr}`);
     return result.stdout;
+}
+
+function expectedRuntimeFiles(root = project) {
+    return APPLICATION_ROOTS
+        .flatMap(entry => files(root, entry))
+        .filter(file => !file.split('/').some(segment => segment.startsWith('.')) && RUNTIME_FILE.test(file));
 }
 
 function files(root, prefix = '') {
@@ -185,13 +193,11 @@ async function verify() {
     const electronDistribution = officialZip ? await verifyElectronDistribution(path.resolve(officialZip), electronVersion,
         sevenZip, scratch, payload, application) : null;
     for (const field of ['name', 'version', 'main']) assert.equal(packaged[field], pkg[field], `Package ${field}`);
-    const applicationRoots = ['src/application', 'src/network'];
     const packed = asar.listPackage(archive).map(file => file.replaceAll('\\', '/').replace(/^\//, ''));
-    const packedPaths = packed.filter(file => applicationRoots.some(root => file.startsWith(`${root}/`)));
+    const packedPaths = packed.filter(file => APPLICATION_ROOTS.some(root => file.startsWith(`${root}/`)));
     // The ASAR reader traverses nested entries using the host's path separator.
     const packedFiles = packedPaths.filter(file => !asar.statFile(archive, path.normalize(file)).files);
-    const expectedPaths = applicationRoots.flatMap(root => files(project, root)).filter(file =>
-        !file.split('/').some(segment => segment.startsWith('.')) && /\.(?:cjs|css|html|js|mjs|png|svg)$/i.test(file));
+    const expectedPaths = expectedRuntimeFiles(project);
     assert.ok(expectedPaths.length > 0, 'Expected runtime sources');
     for (const file of expectedPaths) assert.ok(packedFiles.includes(file), `Missing packaged runtime file ${file}`);
     for (const file of packedFiles) compare(asar.extractFile(archive, path.normalize(file)), readFileSync(path.join(project, file)), file);
@@ -218,4 +224,8 @@ async function verify() {
     console.log(JSON.stringify(report, null, 2));
 }
 
-verify().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { APPLICATION_ROOTS, RUNTIME_FILE, expectedRuntimeFiles };
+
+if (require.main === module) {
+    verify().catch(error => { console.error(error); process.exitCode = 1; });
+}

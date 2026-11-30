@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Windows 10 build script fixes and renderer/AudioWorklet test coverage** (`build/build-windows-candidate.ps1`, `build/verify-windows-signatures.ps1`, `build/get-windows-electron.ps1`, `build/verify-windows-portable.cjs`, `build/portable.nsi`, `src/application/diagnostics-ui.js`, `src/application/music-worklet.js`, `src/application/screen-audio-worklet.js`, `test/helpers/fake-dom.mjs`, `test/build-scripts.test.mjs`, `test/audio-worklets.test.mjs`, `test/renderer-panels.test.mjs`):
+  - Replaced PS 6+ `$IsWindows` checks with `[System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT` and added a `ConvertFrom-JsonHashtable` helper plus BOM-free UTF-8 writes so `build/*.ps1` run under Windows 10's built-in `powershell.exe` 5.1 with `Set-StrictMode -Version Latest`.
+  - Updated `build/verify-windows-portable.cjs` to include `'src/mobile'` and `.json` runtime assets (such as `src/mobile/manifest.json`), exported `expectedRuntimeFiles()`, and guarded CLI execution with `require.main === module`.
+  - Fixed `{endIf}` -> `${endIf}` and quoted `ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" $R0' $0` in `build/portable.nsi`.
+  - Fixed `answer(send)` in `src/application/diagnostics-ui.js` so an expired `diagAnswer()` result shows `'Diagnostics request expired.'` instead of `'Sending diagnostics to …'`, and guarded empty `outputs[0]` and zero-length `'samples'` messages in `music-worklet.js` and `screen-audio-worklet.js`.
+  - Added automated test suites `test/build-scripts.test.mjs` (PS 5.1, portable verifier, NSIS syntax, and `portable-launcher.cjs` `STOCK_SHA256`), `test/audio-worklets.test.mjs`, and `test/renderer-panels.test.mjs` (`music-eval.js`, `startup-ui.js`, `activity-view.js`, `shared-shelf.js`, `diagnostics-ui.js`).
+  - Verified (`127.0.0.1`): `node --test test/build-scripts.test.mjs test/audio-worklets.test.mjs test/renderer-panels.test.mjs` (`16` pass, `0` fail); low-priority `npm test` (`1479` tests: `1443` pass, `18` skipped, `18` pre-existing/parallel-load timing failures — `8` `createClock()` expiry failures in `knock`/`diag-knock`, `1` `500` ms `upnpTimeout` in `upnp.test.mjs`, and `9` parallel-load timing failures across `friends-offline`, `multi-share`, `music-fanout-streams`, `music-relay`, `screen-share`, `voice-channels` that all passed on isolated reruns); `this PC`: `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.

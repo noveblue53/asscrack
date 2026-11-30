@@ -6,7 +6,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if (-not $IsWindows) { throw 'Authenticode trust verification requires Windows.' }
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { throw 'Authenticode trust verification requires Windows.' }
 if ($SignerSha256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Set the approved code-signing certificate SHA-256 fingerprint.' }
 foreach ($file in $Files) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file

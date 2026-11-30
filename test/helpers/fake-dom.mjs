@@ -57,9 +57,9 @@ class EventTargetBase {
 function parseCompound(text) {
     const s = text.trim();
     if (!s || /[\s>+~]/.test(s.replace(/\[[^\]]*\]/g, ''))) return null;
-    const out = { tag: null, id: null, classes: [], attrs: [] };
+    const out = { tag: null, id: null, classes: [], attrs: [], checked: false };
     // [name], [name="value"] and [name^="value"] (a prefix: layout.js selects [role^="menuitem"]).
-    const re = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?)="([^"]*)")?\]/gy;
+    const re = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?)="([^"]*)")?\]|(:checked)/gy;
     let m;
     let at = 0;
     while (at < s.length) {
@@ -69,6 +69,7 @@ function parseCompound(text) {
         if (m[1]) out.tag = m[1].toUpperCase();
         else if (m[2]) out.id = m[2];
         else if (m[3]) out.classes.push(m[3]);
+        else if (m[7]) out.checked = true;
         else out.attrs.push({ name: m[4], value: m[6], prefix: m[5] === '^' });
         at = re.lastIndex;
     }
@@ -91,6 +92,7 @@ function matchesCompound(el, part) {
     if (!c) return false;
     if (c.tag && el.tagName !== c.tag) return false;
     if (c.id && el.id !== c.id) return false;
+    if (c.checked && !el.checked) return false;
     if (c.classes.some(cl => !el.classList.contains(cl))) return false;
     return c.attrs.every(({ name, value, prefix }) => {
         const v = el.getAttribute(name);
