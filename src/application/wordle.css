@@ -34,6 +34,22 @@
   font-size: 12px;
 }
 
+.wordle-mode-btn {
+  font-size: 11px;
+  padding: 2px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.wordle-mode-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .wordle-body {
   display: flex;
   gap: 18px;
@@ -57,6 +73,17 @@
 .wordle-row {
   display: flex;
   gap: 5px;
+}
+
+@keyframes wordle-shake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+
+.wordle-row.shake {
+  animation: wordle-shake 360ms ease-in-out;
 }
 
 .wordle-tile {
@@ -111,6 +138,22 @@
 
 #wordle-keyboard .wordle-key.absent {
   opacity: 0.55;
+}
+
+#wordle-dialog[data-wordle-contrast="high"] .wordle-tile.correct,
+#wordle-dialog[data-wordle-contrast="high"] #wordle-keyboard .wordle-key.correct,
+#wordle-dialog[data-wordle-contrast="high"] .wordle-mini-cell.correct {
+  background: #f5793a;
+  border-color: #f5793a;
+  color: #fff;
+}
+
+#wordle-dialog[data-wordle-contrast="high"] .wordle-tile.present,
+#wordle-dialog[data-wordle-contrast="high"] #wordle-keyboard .wordle-key.present,
+#wordle-dialog[data-wordle-contrast="high"] .wordle-mini-cell.present {
+  background: #85c0f9;
+  border-color: #85c0f9;
+  color: #111;
 }
 
 #wordle-status {
@@ -197,6 +240,58 @@
 .wordle-stat-label {
   font-size: 11px;
   color: var(--ink-soft);
+}
+
+.wordle-dist {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+.wordle-dist-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.wordle-dist-label {
+  width: 10px;
+  text-align: right;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.wordle-dist-track {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.wordle-dist-bar {
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 28%, var(--surface));
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+}
+
+.wordle-dist-bar.current {
+  background: #2e7d32;
+  color: #fff;
+}
+
+#wordle-dialog[data-wordle-contrast="high"] .wordle-dist-bar.current {
+  background: #f5793a;
 }
 
 .wordle-board-head {

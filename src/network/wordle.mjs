@@ -102,6 +102,48 @@ export function dailyWord(roomTag, day) {
     return list[order[pos]];
 }
 
+const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
+
+// Validate a Hard-mode guess against prior { word, marks } entries.
+export function validateHardGuess(guess, priorGuesses = []) {
+    const g = String(guess ?? '').trim().toLowerCase();
+    if (!WORD_RE.test(g)) return { ok: false, error: 'Enter a 5-letter word.' };
+    const requiredAt = Array(WORDLE_LENGTH).fill(null);
+    const minCounts = new Map();
+    for (const entry of priorGuesses ?? []) {
+        const pw = String(entry?.word ?? '').toLowerCase();
+        const pm = String(entry?.marks ?? '').toLowerCase();
+        if (pw.length !== WORDLE_LENGTH || pm.length !== WORDLE_LENGTH) continue;
+        const rowCounts = new Map();
+        for (let i = 0; i < WORDLE_LENGTH; i++) {
+            if (pm[i] === 'g') requiredAt[i] = pw[i];
+            if (pm[i] === 'g' || pm[i] === 'y') {
+                rowCounts.set(pw[i], (rowCounts.get(pw[i]) ?? 0) + 1);
+            }
+        }
+        for (const [ch, count] of rowCounts) {
+            if (count > (minCounts.get(ch) ?? 0)) minCounts.set(ch, count);
+        }
+    }
+    for (let i = 0; i < WORDLE_LENGTH; i++) {
+        if (requiredAt[i] && g[i] !== requiredAt[i]) {
+            return { ok: false, error: `${ORDINALS[i]} letter must be ${requiredAt[i].toUpperCase()}` };
+        }
+    }
+    const guessCounts = new Map();
+    for (const ch of g) guessCounts.set(ch, (guessCounts.get(ch) ?? 0) + 1);
+    for (const [ch, needed] of minCounts) {
+        if ((guessCounts.get(ch) ?? 0) < needed) {
+            const upper = ch.toUpperCase();
+            return {
+                ok: false,
+                error: needed > 1 ? `Guess must contain ${needed} ${upper}s` : `Guess must contain ${upper}`
+            };
+        }
+    }
+    return { ok: true, error: null };
+}
+
 // Strict two-pass Wordle evaluation: 'g' (exact), 'y' (present elsewhere), 'b' (absent).
 export function evaluateGuess(guess, answer) {
     const g = String(guess).toLowerCase();
@@ -215,7 +257,11 @@ export function createWordle({
         best: Number.isInteger(loaded?.streak?.best) ? loaded.streak.best : 0,
         lastWonDay: typeof loaded?.streak?.lastWonDay === 'string' ? loaded.streak.lastWonDay : null,
         played: Number.isInteger(loaded?.streak?.played) ? loaded.streak.played : 0,
-        won: Number.isInteger(loaded?.streak?.won) ? loaded.streak.won : 0
+        won: Number.isInteger(loaded?.streak?.won) ? loaded.streak.won : 0,
+        distribution: Array.from({ length: WORDLE_MAX_GUESSES }, (_, i) => {
+            const v = loaded?.streak?.distribution?.[i];
+            return Number.isInteger(v) && v >= 0 ? v : 0;
+        })
     };
 
     const groupStreak = {
@@ -389,7 +435,8 @@ export function createWordle({
                 current: currentStreak,
                 best: streak.best,
                 played: streak.played,
-                won: streak.won
+                won: streak.won,
+                distribution: [...streak.distribution]
             },
             groupStreak: {
                 current: effectiveGroupStreak(today),
@@ -454,6 +501,7 @@ export function createWordle({
             streak.played += 1;
             if (won) {
                 streak.won += 1;
+                streak.distribution[own.guesses.length - 1] += 1;
                 const prev = previousDay(today);
                 streak.current = streak.lastWonDay === prev ? streak.current + 1 : 1;
                 streak.lastWonDay = today;

@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Daily Wordle Hard mode, high-contrast colors, invalid-guess shake, and guess distribution** (`src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/wordle-ui.js`, `src/application/wordle.css`, `src/application/index.html`, `src/application/wordle-window.html`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
+  - Added `validateHardGuess` in `wordle.mjs` and client-side Hard mode enforcement (`asscrack.wordleHardMode.v1`), high-contrast colorblind mode (`asscrack.wordleContrast.v1`, `data-wordle-contrast="high"`), `.shake` row animation on invalid guesses, and 1-6 guess distribution bars in `#wordle-stats` (`stats.distribution` persisted in `wordleStore`).
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/wordle.test.mjs test/wordle-ui.test.mjs test/wordle-popout.test.mjs` (`20` pass, `0` fail).
+
 - **Spotify playlist/album import, inline 5-result YouTube search picker, and DJ shuffle/loop controls** (`src/network/music.mjs`, `src/application/music-source.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-core.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-source.test.mjs`, `test/music-core.test.mjs`):
   - Added Spotify `playlist` and `album` URL/URI parsing (`spotifyList`) in `music.mjs` and `parseSpotifyListHtml` / `resolveSpotifyList` in `music-source.mjs`, capping imports at 50 tracks (`MUSIC_LIMITS.playlist`), resolving tracks in batches of 4 via YouTube search, and queuing validated video ID batches (`videos` in `music.mjs` and `describe({ videos })`).
   - Added `searchCandidates` (top 5 non-live matches), `asscrack:music-search` IPC, `musicSearch` preload bridge, and `#music-search-results` inline picker in `#music-queue-panel` so plaintext searches show 5 clickable YouTube matches.
