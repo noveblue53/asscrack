@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -795,4 +796,147 @@ test('Bug 5: saveChannels keeps the first valid name per UUID', (t) => {
   a.saveChannels(roomId, [{ id, name: 'Lobby' }]);
   a.saveChannels(roomId, [{ id, name: '!' }]);
   assert.deepEqual(a.channels(roomId), [{ id, name: 'Lobby' }]);
+});
+
+test('archive opens SQLite in WAL mode with busy_timeout so concurrent writer locks wait instead of throwing SQLITE_BUSY', { timeout: 10000 }, async () => {
+  const dir = tmpDir();
+  const p = fakeProtector('k');
+  const a = openRoomArchive({ dir, protector: p });
+  const { roomId } = a.saveRoom({ name: 'room', roomKey: KEY, userName: 'u' });
+  a.addMessage(roomId, row('m1', 1, 'hello', 'u'));
+  let child;
+  try {
+    const key = p.unwrap(Buffer.from(JSON.parse(fs.readFileSync(path.join(dir, 'archive.key'), 'utf8')).wrapped, 'base64'));
+    const db2 = new Database(path.join(dir, 'archive.db'));
+    try {
+      db2.pragma("cipher='sqlcipher'");
+      db2.pragma('legacy=4');
+      db2.pragma(`key='${key.toString('hex')}'`);
+      assert.equal(db2.pragma('journal_mode', { simple: true }), 'wal');
+    } finally {
+      db2.close();
+    }
+    const script = `
+      import Database from 'better-sqlite3-multiple-ciphers';
+      import path from 'node:path';
+      const db = new Database(path.join(process.env.TEST_DIR, 'archive.db'));
+      db.pragma("cipher='sqlcipher'");
+      db.pragma('legacy=4');
+      db.pragma("key='" + process.env.TEST_KEY + "'");
+      db.pragma('busy_timeout=5000');
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare("INSERT INTO room_notes(room_id,note_id,kind,body,time) VALUES(?, 'lock-note', 'presence', 'hi', 1)").run(process.env.TEST_ROOM);
+      process.stdout.write('LOCKED\\n');
+      await new Promise(r => setTimeout(r, 250));
+      db.exec('COMMIT');
+      db.close();
+    `;
+    child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, TEST_DIR: dir, TEST_KEY: key.toString('hex'), TEST_ROOM: roomId },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', d => { out += d.toString(); });
+    child.stderr.on('data', d => { err += d.toString(); });
+    const deadline = Date.now() + 5000;
+    while (!out.includes('LOCKED') && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 20));
+    }
+    assert.ok(out.includes('LOCKED'), `child locked database (${err})`);
+    assert.equal(a.addMessage(roomId, row('m2', 2, 'after-lock', 'u')), true);
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', resolve);
+    });
+    assert.equal(code, 0, `child exited cleanly (${err})`);
+  } finally {
+    if (child && child.exitCode === null) child.kill();
+    a.close();
+    await new Promise(r => setTimeout(r, 50));
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* Windows temp cleanup */ }
+  }
+});
+
+test('addMessage maintains incremental row and byte usage without full-room aggregate scans on every insert', { timeout: 10000 }, (t) => {
+  const origPrepare = Database.prototype.prepare;
+  let usageScans = 0;
+  Database.prototype.prepare = function patchedPrepare(sql, ...rest) {
+    const stmt = origPrepare.call(this, sql, ...rest);
+    if (typeof sql === 'string' && /sum\(/i.test(sql) && /archived_messages/i.test(sql)) {
+      const origGet = stmt.get.bind(stmt);
+      stmt.get = (...args) => { usageScans++; return origGet(...args); };
+    }
+    return stmt;
+  };
+  t.after(() => { Database.prototype.prepare = origPrepare; });
+
+  const dir = tmpDir();
+  const p = fakeProtector('k');
+  let a = openRoomArchive({ dir, protector: p, limits: { maxRows: 60, maxBytes: 100000 } });
+  let b;
+  t.after(() => {
+    try { a?.close(); } catch {}
+    try { b?.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { roomId } = a.saveRoom({ name: 'room', roomKey: KEY, userName: 'u' });
+  const ch = crypto.randomUUID();
+  a.saveChannels(roomId, [{ id: ch, name: 'Media' }]);
+  const attachment = {
+    id: crypto.randomUUID(), source: '12D3KooWDESEF99R85j6RjTNo9RTboTu35bUNHKEY8NtQ5BY4hhF',
+    sha256: 'a'.repeat(64), size: 120, kind: 'image', name: 'pic.png', expires: 2000000000000
+  };
+  for (let i = 0; i < 40; i++) {
+    const item = i === 10
+      ? { id: `m${i}`, from: 'u', text: 'ää', time: 100 + i, source: 'live', attachment }
+      : { id: `m${i}`, from: 'u', text: i % 2 === 0 ? 'ää' : 'abc', time: 100 + i, source: 'live', channelId: i % 3 === 0 ? ch : null };
+    assert.equal(a.addMessage(roomId, item), true);
+  }
+  // Duplicate IDs should not add to usage or rescan.
+  assert.equal(a.addMessage(roomId, row('m0', 999, 'dup', 'u')), false);
+  assert.equal(a.addMessage(roomId, row('m1', 999, 'dup', 'u')), false);
+  assert.equal(usageScans, 1, 'initializes room usage with at most one scan per opened room DB');
+  const expected = a.roomUsage(roomId);
+  assert.equal(usageScans, 1);
+
+  for (let i = 40; i < 65; i++) {
+    assert.equal(a.addMessage(roomId, row(`m${i}`, 100 + i, `msg-${i}`, 'u')), true);
+  }
+  a.addOutbox(roomId, { id: 'out1', text: 'queued-outbox', time: 500 }, 10);
+  assert.ok(a.deliverOutbox(roomId, 'out1', 'u'));
+  const afterPrune = a.roomUsage(roomId);
+  assert.equal(afterPrune.rows, 60);
+  assert.equal(usageScans, 1, 'row-limit pruning and deliverOutbox do not trigger extra full-room scans');
+  a.close();
+  a = null;
+
+  b = openRoomArchive({ dir, protector: p, limits: { maxRows: 60, maxBytes: 100000 } });
+  usageScans = 0;
+  assert.deepEqual(b.roomUsage(roomId), afterPrune);
+  assert.equal(usageScans, 1);
+  b.clearMessages(roomId);
+  assert.deepEqual(b.roomUsage(roomId), { rows: 0, bytes: 0 });
+  assert.equal(b.addMessage(roomId, row('after-clear', 1000, 'fresh', 'u')), true);
+  assert.deepEqual(b.roomUsage(roomId), { rows: 1, bytes: 6 });
+  assert.equal(usageScans, 1, 'clearMessages updates cache without rescanning');
+  b.close();
+  b = null;
+
+  // Byte-limit pruning also matches SQLite ground truth on reopen.
+  const dir2 = tmpDir();
+  const c = openRoomArchive({ dir: dir2, protector: p, limits: { maxRows: 100, maxBytes: 25 } });
+  let d;
+  t.after(() => {
+    try { c?.close(); } catch {}
+    try { d?.close(); } catch {}
+    fs.rmSync(dir2, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+  const r2 = c.saveRoom({ name: 'bytes-room', roomKey: KEY, userName: 'u' }).roomId;
+  for (let i = 0; i < 8; i++) c.addMessage(r2, row(`b${i}`, i + 1, 'hello!!', 'u'));
+  const cachedBytes = c.roomUsage(r2);
+  c.close();
+  d = openRoomArchive({ dir: dir2, protector: p, limits: { maxRows: 100, maxBytes: 25 } });
+  assert.deepEqual(d.roomUsage(r2), cachedBytes);
+  assert.ok(cachedBytes.bytes <= 25);
 });

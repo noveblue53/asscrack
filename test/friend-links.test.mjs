@@ -150,4 +150,37 @@ test('127.0.0.1 a friend port in use: the friend node starts on port 0 with one 
     await waitFor(() => linksA.friend(friendA).state === 'online' && linksB.friend(friendB).state === 'online', 'online');
 });
 
+test('127.0.0.1 setUpnp(false) unmaps active friend UPnP mappings immediately without waiting for quit', { timeout: 30000 }, async t => {
+    const mapped = [], unmapped = [];
+    const upnpClient = {
+        async externalIp() { return '203.0.113.10'; },
+        async map(opts) { mapped.push(opts); },
+        async unmap(opts) { unmapped.push(opts); },
+        async close() {}
+    };
+    const A = makeProfile(t, 'a'), B = makeProfile(t, 'b');
+    t.after(() => { A.rooms.close(); B.rooms.close(); });
+    const { roomA, roomB } = await protectedRoomPair(t, A, B);
+    const port = randomBasePort();
+    const linksA = await startLinks(t, A, { basePort: port, nodeOptions: { upnpClient, upnpTimeout: 2000 } });
+    const linksB = await startLinks(t, B, { basePort: port + 50 });
+    linksA.attachRoom(roomA);
+    linksB.attachRoom(roomB);
+    const { friendA } = await befriend(linksA, linksB, roomA, roomB);
+
+    assert.equal(linksA.setUpnp(true), true);
+    await waitFor(() => mapped.length === 1 && linksA.list().reach === 'reachable', 'friend UPnP mapped', 10000);
+    assert.equal(linksA.nodeOf(friendA).publicAddrs().length, 1);
+
+    assert.equal(linksA.setUpnp(false), false);
+    await waitFor(() => unmapped.length === 1, 'setUpnp(false) unmaps active UPnP mapping', 3000);
+    assert.equal(unmapped[0].publicPort, mapped[0].publicPort);
+    assert.deepEqual(linksA.nodeOf(friendA).publicAddrs(), []);
+    assert.equal(linksA.list().upnp, false);
+    assert.equal(linksA.list().reach, 'local');
+
+    assert.equal(linksA.setUpnp(true), true);
+    await waitFor(() => mapped.length === 2, 're-enabling UPnP maps again', 3000);
+});
+
 });

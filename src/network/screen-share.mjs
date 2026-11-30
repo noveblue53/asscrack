@@ -22,6 +22,7 @@ const MAX_WATCH_JSON = 255
 const MAX_FANOUT_WATCH_JSON = 511
 const MAX_REDIRECT_JSON = 1024
 const MAX_CONFIG_JSON = 1023
+const MAX_ENDED = 50
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FANOUT_EVENTS = new Set(['child-joined', 'child-left', 'child-shed', 'capacity', 'hub-offer', 'hub-accept', 'hub-decline', 'hub-stop'])
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
@@ -382,6 +383,7 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
             try { stream?.send(endRecord(reason)) } catch { /* closed */ }
         }
         ended.push({ peerId, reason, at: clock() })
+        if (ended.length > MAX_ENDED) ended.shift()
         closeStream(stream)
     }
 
@@ -1615,7 +1617,7 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
     function screenStats() {
         return {
             own: own ? { ...own.rate.stats(), history: own.rate.history().slice(-200), fanout: own.fanout?.snapshot() ?? null } : null,
-            ended: ended.slice(-50),
+            ended: ended.slice(),
             watching: watch ? {
                 peerId: watch.peerId, parentPeerId: watch.parentPeerId, hop: watch.hop, reparenting: watch.reparenting,
                 configured: watch.configured, frames: watch.frames, bytes: watch.bytes,
@@ -1642,6 +1644,7 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
         isForwarderChild: (peerId, shareId) => Boolean((watch && !watch.done && watch.shareId === shareId && watch.forwarderChildren.has(peerId)) || hubs.get(shareId)?.forwarderChildren.has(peerId)),
         // A test hook of rule A9 and A7 (W1 check 13a, W5 check 8a).
         testRate: () => own?.rate ?? null,
+        testEndedCount: () => ended.length,
         api: {
             startScreenShare, stopScreenShare, sendScreenFrame, reportScreenEncoder, setScreenSize,
             watchScreen, unwatchScreen, requestScreenKey, setScreenForwarding, setScreenHubForwarding, screenState, screenStats

@@ -271,6 +271,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             return;
         }
         entry.node = node;
+        if (options.upnp === true && settings.upnp !== true) void node.disableUpnp?.().catch(() => {});
         entry.port = node.getMultiaddrs().map(tcpParts).find(p => p && p.port > 0)?.port ?? options.port;
         // 1.0.6: the diagnostics of the tries and sessions of this friend node, and the status of the Friends list.
         report('start', entry, { port: entry.port, count: (entry.row.addrs ?? []).reduce((n, x) => n + x.addrs.length, 0) });
@@ -1196,11 +1197,15 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             emitChanged();
             return settings.name;
         },
-        // UPnP for all friend links. On: each running node asks the router now. Off: from the next start.
+        // UPnP for all friend links. On: each running node asks the router now. Off: remove active router mappings now.
         setUpnp(on) {
             settings = { ...settings, upnp: on === true };
             archive.saveSettings(settings);
-            if (on === true) for (const entry of friends.values()) entry.node?.enableUpnp();
+            if (on === true) {
+                for (const entry of friends.values()) entry.node?.enableUpnp();
+            } else {
+                for (const entry of friends.values()) void entry.node?.disableUpnp?.().catch(() => {});
+            }
             emitChanged();
             return settings.upnp;
         },
