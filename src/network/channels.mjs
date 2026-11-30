@@ -25,10 +25,8 @@ export function createChannels({ self, host, send, changed, ready, seed = [], al
         const updates = []
         for (const row of rows) {
             if (!validChannelId(row?.id) || !validChannelName(row.name)) continue
-            // A same-ID conflict resolves identically regardless of arrival order.
-            const old = names.get(row.id)
-            if (old === undefined && names.size >= MAX_CHANNELS) continue
-            if (old !== undefined && Buffer.compare(Buffer.from(old), Buffer.from(row.name)) <= 0) continue
+            // Keep the first valid name per UUID so later add messages cannot overwrite existing channels.
+            if (names.has(row.id) || names.size >= MAX_CHANNELS) continue
             names.set(row.id, row.name)
             updates.push({ id: row.id, name: row.name })
         }

@@ -785,7 +785,7 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
     saveChannels(roomId, rows) {
       const d = need();
       const put = d.prepare(`INSERT INTO channels(room_id,channel_id,name) VALUES(?,?,?)
-        ON CONFLICT(room_id,channel_id) DO UPDATE SET name=excluded.name WHERE excluded.name < channels.name`);
+        ON CONFLICT(room_id,channel_id) DO NOTHING`);
       d.transaction(() => { for (const row of rows) {
         if (validChannelId(row?.id) && validChannelName(row.name)) put.run(roomId, row.id, row.name);
       } })();

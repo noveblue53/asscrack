@@ -107,7 +107,7 @@ test('127.0.0.1 fresh nodes after a complete stop converge on seeded catalogs an
     assert.equal(fresh.history().find(m => m.channelId === left).text, 'left')
 })
 
-test('catalog convergence and validation are independent of peer arrival order', () => {
+test('catalog convergence and validation keep first valid name per UUID', () => {
     const id = randomUUID(), other = randomUUID()
     const alpha = { id, name: 'Alpha' }, beta = { id, name: 'Beta' }, quiet = { id: other, name: 'No posts' }
     for (const [first, second] of [[alpha, beta], [beta, alpha]]) {
@@ -121,9 +121,21 @@ test('catalog convergence and validation are independent of peer arrival order',
             c.handle('peer', { v: 1, op: 'add', rows: [row] })
         }
         assert.deepEqual(c.view().channels.map(x => x.id), ['general', ...[id, other].sort()])
-        assert.equal(c.view().channels.find(x => x.id === id).name, 'Alpha')
+        assert.equal(c.view().channels.find(x => x.id === id).name, first.name)
         assert.throws(() => c.create('general'), /already exists/)
     }
+})
+
+test('Bug 5: unprivileged peer cannot overwrite existing channel name with lexicographically smaller name', () => {
+    const sent = []
+    const host = createChannels({ self: 'host', host: () => 'host', send: (id, msg) => sent.push({ id, msg }), ready() {}, changed() {} })
+    host.handle('attacker', { v: 1, op: 'hello' })
+    host.handle('other', { v: 1, op: 'hello' })
+    const id = host.create('Lobby')
+    sent.length = 0
+    host.handle('attacker', { v: 1, op: 'add', rows: [{ id, name: '!' }] })
+    assert.equal(host.view().channels.find(c => c.id === id).name, 'Lobby')
+    assert.equal(sent.length, 0)
 })
 
 test('replacing the same host identity disables named Send until the new session advertises support', () => {

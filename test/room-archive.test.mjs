@@ -788,3 +788,11 @@ test('reEncrypt keeps the old wrapped key: a new protector key that never got to
   assert.equal(b.listMessages(roomId)[0].text, 'secret-plaintext-xyz');
   assert.equal(wrappedKey(dir).subarray(0, 2).toString(), 'A:');
 });
+
+test('Bug 5: saveChannels keeps the first valid name per UUID', (t) => {
+  const { a, roomId } = openRoom(t);
+  const id = crypto.randomUUID();
+  a.saveChannels(roomId, [{ id, name: 'Lobby' }]);
+  a.saveChannels(roomId, [{ id, name: '!' }]);
+  assert.deepEqual(a.channels(roomId), [{ id, name: 'Lobby' }]);
+});

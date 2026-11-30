@@ -4,7 +4,8 @@ import {
     createDeviceIdentity,
     createRoomMembership,
     inspectMembershipDescriptor,
-    restoreRoomMembership
+    restoreRoomMembership,
+    roomCodeAccess
 } from '../src/network/room-membership.mjs'
 import { createVoiceChannels } from '../src/network/voice-channels.mjs'
 import { newRoomKey } from '../src/network/invite.mjs'
@@ -168,4 +169,141 @@ test('Admin can create, rename, and delete voice channels', () => {
     assert.equal(memberVc.receive(sentToMember[0], admin.id), true)
     assert.equal(ownerVc.has(chId), true)
     assert.equal(memberVc.has(chId), true)
+})
+
+test('Bug 1: demoted or banned ex-admin cannot mint Sybil admissions or impersonate knock responder', () => {
+    for (const action of ['demote', 'ban']) {
+        const { owner, admin, member, adminId, room, roomKey } = makePair()
+        owner.setMemberRole(adminId.id, 'admin')
+        admin.observeRoles(owner.roleRecords())
+        member.observeRoles(owner.roleRecords())
+
+        // Admin caches its active proof before demotion/ban, and signs a knock proof.
+        const staleKnockProof = admin.knockResponderProof('code-1', 'nonce-1')
+
+        // Owner demotes or bans admin; sync to member (admin remains stale/offline).
+        if (action === 'demote') owner.setMemberRole(adminId.id, 'member')
+        else owner.ban(adminId.id)
+        member.observeRoles(owner.roleRecords())
+
+        // Stale admin mints a Sybil member and self-admits it.
+        const sybilId = createDeviceIdentity()
+        const sybilInvite = admin.issue(sybilId.id, false)
+        const sybilAdmission = admin.admit(sybilInvite)
+        const sybil = restoreRoomMembership({ identity: sybilId, room, roomKey, descriptor: sybilInvite })
+        assert.equal(sybil.acceptAdmission(sybilAdmission), true)
+        const sybilProof = sybil.memberProof('nonce-s', sybilId.id, owner.ownerId)
+
+        assert.equal(owner.verifyMember(sybilProof, 'nonce-s', sybilId.id, owner.ownerId), null)
+        assert.equal(member.verifyMember(sybilProof, 'nonce-s', sybilId.id, member.id), null)
+
+        // Device that already observed the demotion/ban rejects an admission from the ex-admin.
+        const targetId = createDeviceIdentity()
+        const targetInvite = admin.issue(targetId.id, false)
+        const target = restoreRoomMembership({ identity: targetId, room, roomKey, descriptor: targetInvite })
+        target.observeRoles(owner.roleRecords())
+        assert.equal(target.acceptAdmission(admin.admit(targetInvite)), false)
+
+        // Knock responder proof from the ex-admin is rejected against live state.
+        assert.equal(owner.verifyResponderKnock('code-1', 'nonce-1', staleKnockProof), false)
+        assert.equal(member.verifyResponderKnock('code-1', 'nonce-1', staleKnockProof), false)
+        const access = roomCodeAccess(room, roomKey, owner.ownerId, true)
+        assert.equal(access.verifyResponderKnock('code-1', 'nonce-1', staleKnockProof,
+            id => !owner.revoked(id) && owner.isAdmin(id)), false)
+    }
+})
+
+test('Bug 2: mergeRoleRecords rejects inflated-epoch records from a demoted or banned ex-admin', () => {
+    const { owner, admin, member, adminId, memberId } = makePair()
+    owner.setMemberRole(adminId.id, 'admin')
+    admin.observeRoles(owner.roleRecords())
+    member.observeRoles(owner.roleRecords())
+
+    const staleAdminProof = admin.roleRecords().find(r => r.deviceId === adminId.id)
+
+    // Owner demotes admin and syncs to member.
+    owner.setMemberRole(adminId.id, 'member')
+    member.observeRoles(owner.roleRecords())
+
+    // Stale admin tries to ban member with an inflated epoch using its old admin proof.
+    assert.equal(admin.ban(memberId.id), true)
+    const actualBan = admin.roleRecords().find(r => r.deviceId === memberId.id)
+    const forgedBan = {
+        deviceId: memberId.id,
+        role: 'member',
+        canHost: false,
+        status: 'banned',
+        epoch: 999,
+        issuer: adminId.id,
+        issuerEpoch: staleAdminProof.epoch,
+        hidden: false,
+        issuerProof: staleAdminProof,
+        signature: adminId.sign(['asscrack-room-role/1', owner.roomId, memberId.id, 'member', false, 'banned', 999,
+            adminId.id, staleAdminProof.epoch, false])
+    }
+
+    owner.observeRoles([actualBan])
+    owner.observeRoles([staleAdminProof, forgedBan])
+    member.observeRoles([actualBan])
+    member.observeRoles([staleAdminProof, forgedBan])
+
+    assert.equal(owner.banned(memberId.id), false)
+    assert.equal(member.banned(memberId.id), false)
+})
+
+test('Bug 3: verifyVoiceChannels rejects catalog signed by a demoted ex-admin', () => {
+    const { owner, admin, member, adminId } = makePair()
+    owner.setMemberRole(adminId.id, 'admin')
+    admin.observeRoles(owner.roleRecords())
+    member.observeRoles(owner.roleRecords())
+
+    const sent = []
+    const ownerVc = createVoiceChannels({ membership: owner })
+    const adminVc = createVoiceChannels({ membership: admin, send: msg => sent.push(msg) })
+    const memberVc = createVoiceChannels({ membership: member })
+
+    // Owner demotes admin (admin stays offline/stale); member observes demotion.
+    owner.setMemberRole(adminId.id, 'member')
+    member.observeRoles(owner.roleRecords())
+
+    const chId = adminVc.create('Hijacked')
+    assert.ok(chId)
+    assert.equal(sent.length, 1)
+    assert.equal(owner.verifyVoiceChannels(sent[0].catalog), false)
+    assert.equal(member.verifyVoiceChannels(sent[0].catalog), false)
+    assert.equal(ownerVc.receive(sent[0], admin.id), false)
+    assert.equal(memberVc.receive(sent[0], admin.id), false)
+})
+
+test('Bug 4: roomCode has monotonic seq and survives admin descriptor restart', () => {
+    const { owner, admin, member, adminId, room, roomKey } = makePair()
+    owner.setMemberRole(adminId.id, 'admin')
+    admin.observeRoles(owner.roleRecords())
+    member.observeRoles(owner.roleRecords())
+
+    const code1 = owner.roomCode()
+    assert.equal(code1.seq, 1)
+    assert.equal(admin.observeRoomCode(owner.roomCodeState()), true)
+    assert.equal(member.observeRoomCode(owner.roomCodeState()), true)
+
+    const code2 = owner.roomCode({ renew: true })
+    assert.equal(code2.seq, 2)
+    assert.notEqual(code2.id, code1.id)
+    assert.equal(admin.observeRoomCode(owner.roomCodeState()), true)
+
+    // Replaying stale code1 does not overwrite code2 on owner or admin.
+    assert.equal(owner.observeRoomCode(code1), true)
+    assert.equal(admin.observeRoomCode(code1), true)
+    assert.equal(owner.roomCodeState().id, code2.id)
+    assert.equal(owner.roomCodeState().seq, 2)
+    assert.equal(admin.roomCodeState().id, code2.id)
+    assert.equal(admin.checkRoomCode(code2.id), 'ok')
+    assert.equal(admin.checkRoomCode(code1.id), 'old-code')
+
+    // Admin restarts from persisted descriptor while owner is offline.
+    const persisted = inspectMembershipDescriptor(room, roomKey, admin.snapshot())
+    const restartedAdmin = restoreRoomMembership({ identity: adminId, room, roomKey, descriptor: persisted })
+    assert.equal(restartedAdmin.roomCodeState()?.id, code2.id)
+    assert.equal(restartedAdmin.roomCodeState()?.seq, 2)
+    assert.equal(restartedAdmin.checkRoomCode(code2.id), 'ok')
 })

@@ -79,7 +79,9 @@ function authority(room, roomKey, owner, lan) {
     const roomCodeFields = bodyHash => ['asscrack-room-code/1', id, bodyHash]
     const knockOwnerFields = (codeId, nonce) => knockOwnerFieldsOf(id, codeId, nonce)
     const knockFields = (codeId, nonce) => knockFieldsOf(id, codeId, nonce)
-    const roomCodeStateFields = (codeId, expires) => ['asscrack-room-code-state/1', id, codeId, expires]
+    const roomCodeStateFields = (codeId, expires, seq) => seq === undefined
+        ? ['asscrack-room-code-state/1', id, codeId, expires]
+        : ['asscrack-room-code-state/2', id, codeId, expires, seq]
     return { id, owner, lan, grantFields, admissionFields, revokeFields, roleFields, proofFields, voiceChannelFields,
         roomCodeFields, roomCodeStateFields, knockOwnerFields, knockFields }
 }
@@ -89,7 +91,7 @@ const knockOwnerFieldsOf = (roomId, codeId, nonce) => ['asscrack-knock-owner/1',
 const knockFieldsOf = (roomId, codeId, nonce) => ['asscrack-knock/1', roomId, codeId, nonce]
 export const validRoomId = value => canonicalBytes(value, 32) !== null
 
-function verifyDelegatedAdminKnock(roomId, owner, codeId, nonce, proof) {
+function verifyDelegatedAdminKnock(roomId, owner, codeId, nonce, proof, checkIssuer = null) {
     if (typeof proof === 'string') return verified(owner, knockOwnerFieldsOf(roomId, codeId, nonce), proof)
     if (!proof || typeof proof !== 'object' || typeof proof.signature !== 'string' || !validDeviceId(proof.issuer)) return false
     const roleStub = {
@@ -100,40 +102,44 @@ function verifyDelegatedAdminKnock(roomId, owner, codeId, nonce, proof) {
     const adminRec = inspectRoleRecord(roleStub, proof.issuerProof)
     if (!adminRec || adminRec.issuer !== owner || adminRec.deviceId !== proof.issuer ||
         adminRec.role !== 'admin' || adminRec.status !== 'active') return false
+    if (checkIssuer && !checkIssuer(proof.issuer)) return false
     return verified(proof.issuer, knockOwnerFieldsOf(roomId, codeId, nonce), proof.signature)
 }
 
 // easy-join part 3: the knock proofs for a knocker that knows only the room ID and the owner device ID (a friend knock:
 // the friend tells the room ID, never the room key). The same fields as roomCodeAccess.
-export function knockAccess(roomId, owner) {
+export function knockAccess(roomId, owner, { checkIssuer = null } = {}) {
     if (!validRoomId(roomId) || !validDeviceId(owner)) throw new Error('Invalid protected room')
     return Object.freeze({
         roomId,
         verifyOwnerKnock: (codeId, nonce, signature) => verified(owner, knockOwnerFieldsOf(roomId, codeId, nonce), signature),
-        verifyResponderKnock: (codeId, nonce, proof) => verifyDelegatedAdminKnock(roomId, owner, codeId, nonce, proof),
+        verifyResponderKnock: (codeId, nonce, proof, liveCheck = checkIssuer) =>
+            verifyDelegatedAdminKnock(roomId, owner, codeId, nonce, proof, liveCheck),
         knockProof: (identity, codeId, nonce) => identity.sign(knockFieldsOf(roomId, codeId, nonce))
     })
 }
 
 // easy-join part 2: the checks of a room code and of a knock for a device that has no membership yet (the knocker).
 // The owner device ID comes from the room code. roomId: the ID that the knock lines name.
-export function roomCodeAccess(room, roomKey, owner, lan) {
+export function roomCodeAccess(room, roomKey, owner, lan, { checkIssuer = null } = {}) {
     const access = authority(room, roomKey, owner, lan)
     return Object.freeze({
         roomId: access.id,
         verifyCode: (bodyHash, signature) => verified(access.owner, access.roomCodeFields(bodyHash), signature),
         verifyOwnerKnock: (codeId, nonce, signature) => verified(access.owner, access.knockOwnerFields(codeId, nonce), signature),
-        verifyResponderKnock: (codeId, nonce, proof) => verifyDelegatedAdminKnock(access.id, access.owner, codeId, nonce, proof),
+        verifyResponderKnock: (codeId, nonce, proof, liveCheck = checkIssuer) =>
+            verifyDelegatedAdminKnock(access.id, access.owner, codeId, nonce, proof, liveCheck),
         knockProof: (identity, codeId, nonce) => identity.sign(access.knockFields(codeId, nonce))
     })
 }
 
 function inspectRoomCode(value, access) {
     if (value === undefined) return undefined
-    if (!value || !validCodeId(value.id) || !validExpiry(value.expires)) throw new Error('Invalid protected room code')
-    const out = { id: value.id, expires: value.expires }
+    if (!value || !validCodeId(value.id) || !validExpiry(value.expires) ||
+        (value.seq !== undefined && !validEpoch(value.seq))) throw new Error('Invalid protected room code')
+    const out = { id: value.id, expires: value.expires, ...(value.seq !== undefined ? { seq: value.seq } : {}) }
     if (typeof value.signature === 'string' && access &&
-        verified(access.owner, access.roomCodeStateFields(value.id, value.expires), value.signature)) {
+        verified(access.owner, access.roomCodeStateFields(value.id, value.expires, value.seq), value.signature)) {
         out.signature = value.signature
     }
     return out
@@ -179,7 +185,7 @@ function recordWins(room, candidate, existing) {
     return candidate.signature > existing.signature
 }
 
-function inspectGrant(room, value) {
+function inspectGrant(room, value, checkIssuer = null) {
     if (!value || value.deviceId === room.owner || typeof value.canHost !== 'boolean' || !validDeviceId(value.deviceId) ||
         (value.expires !== undefined && !validExpiry(value.expires))) return null
     if (value.epoch !== undefined) {
@@ -192,6 +198,7 @@ function inspectGrant(room, value) {
         const proof = inspectRoleRecord(room, value.issuerProof)
         if (!proof || proof.issuer !== room.owner || proof.deviceId !== value.issuer ||
             proof.role !== 'admin' || proof.status !== 'active') return null
+        if (checkIssuer && !checkIssuer(value.issuer)) return null
         if (!verified(value.issuer, room.grantFields(value), value.signature)) return null
         return { deviceId: value.deviceId, canHost: value.canHost, expires: value.expires,
             epoch: value.epoch, issuer: value.issuer, issuerProof: proof, signature: value.signature }
@@ -201,7 +208,7 @@ function inspectGrant(room, value) {
     return expires === undefined ? { deviceId, canHost, signature } : { deviceId, canHost, expires, signature }
 }
 
-function verifyAdmission(room, grant, admission) {
+function verifyAdmission(room, grant, admission, checkIssuer = null) {
     if (typeof admission === 'string') {
         return verified(room.owner, room.admissionFields(grant), admission)
     }
@@ -214,6 +221,7 @@ function verifyAdmission(room, grant, admission) {
     const proof = inspectRoleRecord(room, admission.issuerProof)
     if (!proof || proof.issuer !== room.owner || proof.deviceId !== admission.issuer ||
         proof.role !== 'admin' || proof.status !== 'active') return false
+    if (checkIssuer && !checkIssuer(admission.issuer)) return false
     return verified(admission.issuer, room.admissionFields(grant), admission.signature)
 }
 
@@ -256,8 +264,9 @@ export function inspectMembershipDescriptor(room, roomKey, descriptor, { invite 
             if (recordWins(access, checked, existing)) recordsMap.set(checked.deviceId, checked)
         }
     }
-    // easy-join part 2: only the owner keeps a room code. An older descriptor has none.
-    const roomCode = !invite && grant === null ? inspectRoomCode(descriptor.roomCode, access) : undefined
+    // easy-join part 2: owner keeps its room code; non-owner members keep only an owner-signed roomCodeState.
+    const rawRoomCode = !invite ? inspectRoomCode(descriptor.roomCode, access) : undefined
+    const roomCode = grant === null ? rawRoomCode : (rawRoomCode?.signature ? rawRoomCode : undefined)
     // easy-join part 3: "Always allow my friends", an owner setting. Only the value true is kept (off is the default).
     const autoAllowFriends = !invite && grant === null && descriptor.autoAllowFriends === true
     return { v: VERSION, owner: access.owner, lan: access.lan, grant, admission, revocations, issued,
@@ -294,6 +303,7 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
     const revoked = id => banned(id) || kicked(id)
     const roleOf = id => id === access.owner ? 'owner' : (effectiveRecord(id)?.role ?? 'member')
     const isAdmin = (id = identity.id) => id !== access.owner && roleOf(id) === 'admin' && !revoked(id)
+    const issuerActive = issuer => !issuer || issuer === access.owner || (!revoked(issuer) && isAdmin(issuer))
     const canManageMembers = () => owner || (admitted() && isAdmin())
     const admitted = () => !revoked(identity.id) && (owner || current.admission !== null)
     const selfCanHost = () => !revoked(identity.id) && (owner || (current.admission !== null &&
@@ -342,13 +352,32 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
     function mergeRoleRecords(candidates) {
         if (!Array.isArray(candidates) || candidates.length === 0) return { valid: true, updated: false }
         if (candidates.length > MAX_MEMBERS) return { valid: false, updated: false }
-        const map = new Map((current.records ?? []).map(r => [r.deviceId, r]))
-        let updated = false
+        const checkedList = []
         for (const raw of candidates) {
             const checked = inspectRoleRecord(access, raw)
             if (!checked) return { valid: false, updated: false }
+            checkedList.push(checked)
+        }
+        const map = new Map((current.records ?? []).map(r => [r.deviceId, r]))
+        let updated = false
+        for (const checked of checkedList) {
+            if (checked.issuer !== access.owner) continue
             const existing = map.get(checked.deviceId)
-            if (checked.issuer !== access.owner && existing?.role === 'admin') continue
+            if (recordWins(access, checked, existing)) {
+                map.set(checked.deviceId, checked)
+                updated = true
+            }
+        }
+        const issuerIsActiveAdmin = issuerId => {
+            if (current.revocations.devices.includes(issuerId)) return false
+            const rec = map.get(issuerId)
+            return Boolean(rec && rec.role === 'admin' && rec.status === 'active')
+        }
+        for (const checked of checkedList) {
+            if (checked.issuer === access.owner) continue
+            if (!issuerIsActiveAdmin(checked.issuer)) continue
+            const existing = map.get(checked.deviceId)
+            if (existing?.role === 'admin') continue
             if (recordWins(access, checked, existing)) {
                 map.set(checked.deviceId, checked)
                 updated = true
@@ -481,10 +510,12 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
         const grant = isOwner ? null : inspectGrant(access, proof.grant)
         if ((!isOwner && grant?.deviceId !== proof.deviceId) || !observe(proof.revocations) ||
             !observeRoles(proof.roles) || revoked(proof.deviceId) || revoked(identity.id)) return null
+        if (!isOwner && grant.issuer && !issuerActive(grant.issuer) &&
+            !current.issued.some(g => g.deviceId === grant.deviceId && g.signature === grant.signature)) return null
         const rec = isOwner ? null : effectiveRecord(proof.deviceId)
         if (!isOwner && rec && grant.epoch !== undefined && rec.epoch > grant.epoch && rec.status !== 'active') return null
         if (!isOwner && rec && grant.epoch === undefined && rec.status !== 'active') return null
-        const hasAdmission = isOwner || verifyAdmission(access, grant, proof.admission)
+        const hasAdmission = isOwner || verifyAdmission(access, grant, proof.admission, issuerActive)
         if (!hasAdmission && !canManageMembers()) return null
         return {
             deviceId: proof.deviceId,
@@ -498,6 +529,10 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
     function admit(member) {
         const targetId = member?.deviceId ?? member?.grant?.deviceId
         if (!canManageMembers() || !member?.grant || !validDeviceId(targetId) || banned(targetId)) {
+            throw new Error('Membership is unavailable')
+        }
+        if (member.grant.issuer && !issuerActive(member.grant.issuer) &&
+            !current.issued.some(g => g.deviceId === targetId && g.signature === member.grant.signature)) {
             throw new Error('Membership is unavailable')
         }
         // L4: the first admission needs a grant with an expiry time that is not past.
@@ -532,7 +567,7 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
     }
 
     function acceptAdmission(admission) {
-        if (owner || revoked(identity.id) || !verifyAdmission(access, current.grant, admission)) return false
+        if (owner || revoked(identity.id) || !verifyAdmission(access, current.grant, admission, issuerActive)) return false
         if (!current.admission) update({ ...current, admission })
         return true
     }
@@ -620,7 +655,9 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
             const proof = inspectRoleRecord(access, catalog.issuerProof)
             if (!proof || proof.issuer !== access.owner || proof.deviceId !== catalog.issuer ||
                 proof.role !== 'admin' || proof.status !== 'active') return false
-            if (revoked(catalog.issuer)) return false
+            if (!proof || proof.issuer !== access.owner || proof.deviceId !== catalog.issuer ||
+                proof.role !== 'admin' || proof.status !== 'active') return false
+            if (revoked(catalog.issuer) || !isAdmin(catalog.issuer)) return false
             return verified(catalog.issuer, access.voiceChannelFields(catalog), catalog.signature)
         }
         return verified(access.owner, access.voiceChannelFields(catalog), catalog.signature)
@@ -631,10 +668,11 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
     function roomCode({ renew = false } = {}) {
         if (!owner) throw new Error('Only the room owner can make a room code.')
         const old = current.roomCode
-        if (!renew && old && now() <= old.expires && old.signature) return { ...old }
+        if (!renew && old && now() <= old.expires && validEpoch(old.seq) && old.signature) return { ...old }
         const id = !renew && old && now() <= old.expires ? old.id : randomBytes(16).toString('base64url')
         const expires = !renew && old && now() <= old.expires ? old.expires : now() + INVITE_TTL_MS
-        const next = { id, expires, signature: identity.sign(access.roomCodeStateFields(id, expires)) }
+        const seq = (old?.seq ?? 0) + 1
+        const next = { id, expires, seq, signature: identity.sign(access.roomCodeStateFields(id, expires, seq)) }
         update({ ...current, roomCode: next })
         return { ...next }
     }
@@ -647,8 +685,9 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
         let checked
         try { checked = inspectRoomCode(candidate, access) } catch { return false }
         if (!checked?.signature) return false
-        if (current.roomCode?.id === checked.id && current.roomCode?.expires === checked.expires &&
-            current.roomCode?.signature === checked.signature) return true
+        const currentSeq = current.roomCode?.seq ?? 0
+        const nextSeq = checked.seq ?? 0
+        if (current.roomCode && nextSeq <= currentSeq) return true
         current = { ...current, roomCode: checked }
         try { persistRevocations() }
         finally { changed?.() }
@@ -733,6 +772,8 @@ export function restoreRoomMembership({ identity, room, roomKey, descriptor, now
         issue, revoke, setMemberRole, setMemberCanHost, kick, ban, unban, forget,
         signVoiceChannels, verifyVoiceChannels,
         roomCode, roomCodeState, observeRoomCode, checkRoomCode, signRoomCode, knockOwnerProof, knockResponderProof,
+        verifyResponderKnock: (codeId, nonce, proof) =>
+            verifyDelegatedAdminKnock(access.id, access.owner, codeId, nonce, proof, issuer => !revoked(issuer) && isAdmin(issuer)),
         verifyKnock, autoAllowFriends, setAutoAllowFriends,
         setPersistence(callback) { persist = callback },
         onChanged(callback) { changed = callback }

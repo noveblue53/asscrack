@@ -2720,6 +2720,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     if (membership) {
         let lastRevocation = membership.revocations().sequence
         let lastRoles = JSON.stringify(membership.roleRecords())
+        let lastRoomCode = JSON.stringify(membership.roomCodeState())
         membership.onChanged(() => {
             if (fullNode === true) setSelfFull(canRelay())
             else if (!canRelay()) setSelfFull(false)
@@ -2734,11 +2735,16 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             }
             const revocations = membership.revocations()
             const roleRecords = membership.roleRecords()
+            const roomCodeState = membership.roomCodeState()
             const rolesJson = JSON.stringify(roleRecords)
+            const roomCodeJson = JSON.stringify(roomCodeState)
             const revChanged = revocations.sequence > lastRevocation
-            const rolesChanged = rolesJson !== lastRoles
+            const rolesChanged = rolesJson !== lastRoles || roomCodeJson !== lastRoomCode
             if (revChanged) lastRevocation = revocations.sequence
-            if (rolesChanged) lastRoles = rolesJson
+            if (rolesChanged) {
+                lastRoles = rolesJson
+                lastRoomCode = roomCodeJson
+            }
             if (revChanged || rolesChanged) {
                 for (const [peerId, session] of sessions) {
                     if (membership.revoked(memberPeers.get(peerId)?.deviceId)) {

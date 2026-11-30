@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Room-authority and channel-integrity fixes** (`src/network/room-membership.mjs`, `src/network/node.mjs`, `src/network/channels.mjs`, `src/application/room-archive.mjs`):
+  - Enforced live `revocations` and `isAdmin` checks on delegated grants, admissions, `verifyMember`, `acceptAdmission`, `admit`, `verifyResponderKnock`, and `verifyVoiceChannels` so a banned or demoted ex-admin cannot mint Sybil admissions, impersonate a knock responder, or overwrite the voice channel catalog.
+  - Hardened `mergeRoleRecords` to apply owner-issued records first and reject delegated role records from non-active or revoked issuers, blocking inflated-epoch mass-ban replays.
+  - Added a monotonic `seq` (`asscrack-room-code-state/2`) to `roomCodeState`, propagated `roomCode` changes in `node.mjs`, and preserved owner-signed `roomCode` in `inspectMembershipDescriptor` for non-owners so stale peers cannot overwrite rotated room codes and restarted admins can answer knocks offline.
+  - Changed channel name conflict resolution in `channels.mjs` and `room-archive.mjs` (`saveChannels`) to keep the first valid name per UUID (`ON CONFLICT DO NOTHING`) instead of overwriting with lexicographically smaller names.
+  - Added failing-first tests in `test/room-roles.test.mjs`, `test/admission-mesh.test.mjs`, `test/channels.test.mjs`, and `test/room-archive.test.mjs`.
+  - Verified (`127.0.0.1`): `node --test test/room-roles.test.mjs test/admission-mesh.test.mjs test/channels.test.mjs test/room-archive.test.mjs test/knock-admin.test.mjs test/voice-channels.test.mjs` (`72` pass, `0` fail); `npm test` (`1470` tests: `1439` pass, `18` skipped, `13` fail — `5` parallel-load timeouts passed `13`/`13` when run alone, and `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also fail identically on `origin/main` `0dc80e9e`); `this PC`: `node tools/app-smoke-check.mjs` (`0` errors).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.

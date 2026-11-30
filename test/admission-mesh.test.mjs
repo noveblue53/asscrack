@@ -140,3 +140,86 @@ for (const order of [['invite', 'knock'], ['knock', 'invite']]) {
         await assertMesh([named(owner, 'Mira'), jonas, priya], refused)
     })
 }
+
+test('127.0.0.1 LAN room: stale reconnecting peer does not overwrite rotated roomCode and restarted admin answers knocks offline', { timeout: 60000 }, async t => {
+    const room = `RoomCode seq ${process.pid} ${Math.random()}`
+    const roomKey = newRoomKey()
+    const ownerId = createDeviceIdentity()
+    const adminId = createDeviceIdentity()
+    const staleId = createDeviceIdentity()
+    const ownerMembership = createRoomMembership({ identity: ownerId, room, roomKey, lan: true })
+    const adminInvite = ownerMembership.issue(adminId.id, false)
+    const staleInvite = ownerMembership.issue(staleId.id, false)
+
+    const nodes = new Set()
+    t.after(() => Promise.allSettled([...nodes].map(n => n.stop())))
+    const start = async (membership, name) => {
+        const n = await createAsscrackNode({
+            room, roomKey, membership, name, listen: ['/ip4/127.0.0.1/tcp/0'], ...timing,
+            discovery: false, fullNode: false, allowPrivateFullNode: true, knock: true
+        })
+        nodes.add(n)
+        return n
+    }
+
+    const owner = await start(ownerMembership, 'Mira')
+    const adminMembership = restoreRoomMembership({ identity: adminId, room, roomKey, descriptor: adminInvite })
+    const admin = await start(adminMembership, 'Admin')
+    await admin.connect(localAddress(owner))
+    await waitFor(() => admin.memberState().admitted && admin.peers().includes(owner.peerId), 'Admin is admitted')
+    ownerMembership.setMemberRole(adminId.id, 'admin')
+    await waitFor(() => adminMembership.isAdmin(), 'Admin received promotion')
+
+    const staleMembership = restoreRoomMembership({ identity: staleId, room, roomKey, descriptor: staleInvite })
+    const stalePeer = await start(staleMembership, 'Stale')
+    await stalePeer.connect(localAddress(owner))
+    await waitFor(() => stalePeer.memberState().admitted && stalePeer.peers().includes(owner.peerId), 'Stale is admitted')
+
+    // Owner generates code1 (seq 1) and syncs to connected peers.
+    const code1 = owner.roomCode()
+    const code1Id = readRoomCode(code1.code).codeId
+    await waitFor(() => staleMembership.roomCodeState()?.id === code1Id, 'Stale cached code1')
+    await waitFor(() => adminMembership.roomCodeState()?.id === code1Id, 'Admin cached code1')
+
+    // Stale peer goes offline with cached code1.
+    const staleSnapshot = staleMembership.snapshot()
+    await stalePeer.stop()
+    nodes.delete(stalePeer)
+
+    // Owner rotates to code2 (seq 2) and syncs to admin.
+    const code2 = owner.roomCode({ renew: true })
+    const code2Id = readRoomCode(code2.code).codeId
+    assert.notEqual(code2Id, code1Id)
+    await waitFor(() => adminMembership.roomCodeState()?.id === code2Id, 'Admin received rotated code2')
+
+    // Stale peer restarts from its cached snapshot (holding code1) and reconnects to owner.
+    const staleRestartedMembership = restoreRoomMembership({ identity: staleId, room, roomKey, descriptor: staleSnapshot })
+    const staleRestarted = await start(staleRestartedMembership, 'Stale2')
+    await staleRestarted.connect(localAddress(owner))
+    await waitFor(() => staleRestarted.peers().includes(owner.peerId), 'Stale2 reconnected')
+    await waitFor(() => staleRestartedMembership.roomCodeState()?.id === code2Id, 'Stale2 updated to code2')
+    assert.equal(ownerMembership.roomCodeState().id, code2Id)
+
+    // Owner goes offline; admin restarts from persisted snapshot and answers a knock with code2.
+    const adminSnapshot = adminMembership.snapshot()
+    await owner.stop()
+    nodes.delete(owner)
+    await admin.stop()
+    nodes.delete(admin)
+
+    const restartedAdminMembership = restoreRoomMembership({ identity: adminId, room, roomKey, descriptor: adminSnapshot })
+    const restartedAdmin = await start(restartedAdminMembership, 'Admin2')
+    const parsedCode2 = readRoomCode(code2.code)
+    // Point knock at restartedAdmin's address.
+    parsedCode2.nodes = [{ id: restartedAdmin.peerId, addrs: [localAddress(restartedAdmin)] }]
+    const allow = ({ added }) => { if (added) setImmediate(() => restartedAdmin.answerKnock(added.id, true)) }
+    restartedAdmin.events.on('knocks', allow)
+    const joinerId = createDeviceIdentity()
+    let outcome
+    try {
+        outcome = await knockRoom({ code: parsedCode2, identity: joinerId, name: 'Joiner', serviceTag: null })
+    } finally {
+        restartedAdmin.events.off('knocks', allow)
+    }
+    assert.equal(outcome.result, 'allowed')
+})
