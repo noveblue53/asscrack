@@ -6,6 +6,9 @@ import net from 'node:net';
 import path from 'node:path';
 
 const CERT_FILE = 'cert.json';
+const CA_FILE = 'ca.json';
+const CA_CN = 'ASSCRACK Mobile Bridge CA';
+const LEAF_CN = 'ASSCRACK Mobile Bridge';
 const RENEW_BEFORE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function derLength(len) {
@@ -189,6 +192,34 @@ function toPem(label, der) {
     return `-----BEGIN ${label}-----\n${b64}\n-----END ${label}-----\n`;
 }
 
+function buildRdn(cn) {
+    return derSeq([derSet([derSeq([derOid('2.5.4.3'), derUtf8(cn)])])]);
+}
+
+function computeSki(spkiDer) {
+    return crypto.createHash('sha1').update(spkiDer).digest();
+}
+
+function signX509({ subjectCn, issuerCn, spkiDer, signingKey, notBefore, notAfter, extensionsList }) {
+    const serial = crypto.randomBytes(16);
+    serial[0] = (serial[0] & 0x7f) | 0x01;
+    const sigAlg = derSeq([derOid('1.2.840.10045.4.3.2')]); // ecdsa-with-SHA256
+    const validity = derSeq([derTime(notBefore), derTime(notAfter)]);
+    const extensions = derContext(3, derSeq(extensionsList), true);
+    const tbs = derSeq([
+        derContext(0, derInt(2), true),
+        derInt(serial),
+        sigAlg,
+        buildRdn(issuerCn),
+        validity,
+        buildRdn(subjectCn),
+        spkiDer,
+        extensions
+    ]);
+    const signature = crypto.sign('sha256', tbs, signingKey);
+    return toPem('CERTIFICATE', derSeq([tbs, sigAlg, derBitString(signature, 0)]));
+}
+
 /**
  * Generate a self-signed ECDSA P-256 X.509 v3 certificate in pure JS using Node crypto.
  */
@@ -197,15 +228,8 @@ export function generateSelfSignedCert({ sans = [], now = new Date(), validityDa
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
 
-    const serial = crypto.randomBytes(16);
-    serial[0] = (serial[0] & 0x7f) | 0x01;
-
-    const sigAlg = derSeq([derOid('1.2.840.10045.4.3.2')]); // ecdsa-with-SHA256
-    const rdn = derSeq([derSet([derSeq([derOid('2.5.4.3'), derUtf8('ASSCRACK Mobile Bridge')])])]);
-
     const notBefore = new Date(now.getTime() - 5 * 60 * 1000);
     const notAfter = new Date(now.getTime() + validityDays * 86400 * 1000);
-    const validity = derSeq([derTime(notBefore), derTime(notAfter)]);
 
     const extBasicConstraints = derSeq([
         derOid('2.5.29.19'),
@@ -222,28 +246,124 @@ export function generateSelfSignedCert({ sans = [], now = new Date(), validityDa
         derOctetString(derSeq([derOid('1.3.6.1.5.5.7.3.1')]))
     ]);
     const extSan = encodeSanExtension(normalizedSans);
-    const extensions = derContext(3, derSeq([extBasicConstraints, extKeyUsage, extExtKeyUsage, extSan]), true);
 
-    const tbs = derSeq([
-        derContext(0, derInt(2), true),
-        derInt(serial),
-        sigAlg,
-        rdn,
-        validity,
-        rdn,
+    const certPem = signX509({
+        subjectCn: LEAF_CN,
+        issuerCn: LEAF_CN,
         spkiDer,
-        extensions
-    ]);
-
-    const signature = crypto.sign('sha256', tbs, privateKey);
-    const certDer = derSeq([tbs, sigAlg, derBitString(signature, 0)]);
-    const certPem = toPem('CERTIFICATE', certDer);
+        signingKey: privateKey,
+        notBefore,
+        notAfter,
+        extensionsList: [extBasicConstraints, extKeyUsage, extExtKeyUsage, extSan]
+    });
     const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
     const parsed = new crypto.X509Certificate(certPem);
 
     return {
         certPem,
         keyPem,
+        sans: normalizedSans,
+        fingerprint256: parsed.fingerprint256,
+        notAfter: notAfter.toISOString()
+    };
+}
+
+/**
+ * Generate an ECDSA P-256 X.509 v3 Root CA certificate for the local mobile bridge.
+ */
+export function generateBridgeCa({ now = new Date(), validityDays = 3650 } = {}) {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
+    const ski = computeSki(spkiDer);
+
+    const notBefore = new Date(now.getTime() - 5 * 60 * 1000);
+    const notAfter = new Date(now.getTime() + validityDays * 86400 * 1000);
+
+    const extBasicConstraints = derSeq([
+        derOid('2.5.29.19'),
+        derBool(true),
+        derOctetString(derSeq([derBool(true), derInt(0)]))
+    ]);
+    const extKeyUsage = derSeq([
+        derOid('2.5.29.15'),
+        derBool(true),
+        derOctetString(derBitString(Buffer.from([0x06]), 1))
+    ]);
+    const extSki = derSeq([
+        derOid('2.5.29.14'),
+        derOctetString(derOctetString(ski))
+    ]);
+
+    const certPem = signX509({
+        subjectCn: CA_CN,
+        issuerCn: CA_CN,
+        spkiDer,
+        signingKey: privateKey,
+        notBefore,
+        notAfter,
+        extensionsList: [extBasicConstraints, extKeyUsage, extSki]
+    });
+    const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    const parsed = new crypto.X509Certificate(certPem);
+
+    return {
+        certPem,
+        keyPem,
+        skiHex: ski.toString('hex'),
+        fingerprint256: parsed.fingerprint256,
+        notAfter: notAfter.toISOString()
+    };
+}
+
+/**
+ * Generate a leaf server certificate signed by the persistent Bridge Root CA.
+ */
+export function generateSignedServerCert({ sans = [], ca, now = new Date(), validityDays = 397 } = {}) {
+    const normalizedSans = normalizeSans(sans);
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
+    const caKey = crypto.createPrivateKey(ca.keyPem);
+    const caSki = Buffer.from(ca.skiHex || computeSki(crypto.createPublicKey(ca.certPem).export({ type: 'spki', format: 'der' })).toString('hex'), 'hex');
+
+    const notBefore = new Date(now.getTime() - 5 * 60 * 1000);
+    const notAfter = new Date(now.getTime() + validityDays * 86400 * 1000);
+
+    const extBasicConstraints = derSeq([
+        derOid('2.5.29.19'),
+        derBool(true),
+        derOctetString(derSeq([]))
+    ]);
+    const extKeyUsage = derSeq([
+        derOid('2.5.29.15'),
+        derBool(true),
+        derOctetString(derBitString(Buffer.from([0x80]), 7))
+    ]);
+    const extExtKeyUsage = derSeq([
+        derOid('2.5.29.37'),
+        derOctetString(derSeq([derOid('1.3.6.1.5.5.7.3.1')]))
+    ]);
+    const extSan = encodeSanExtension(normalizedSans);
+    const extAki = derSeq([
+        derOid('2.5.29.35'),
+        derOctetString(derSeq([derContext(0, caSki, false)]))
+    ]);
+
+    const leafPem = signX509({
+        subjectCn: LEAF_CN,
+        issuerCn: CA_CN,
+        spkiDer,
+        signingKey: caKey,
+        notBefore,
+        notAfter,
+        extensionsList: [extBasicConstraints, extKeyUsage, extExtKeyUsage, extSan, extAki]
+    });
+    const leafKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    const parsed = new crypto.X509Certificate(leafPem);
+
+    return {
+        certPem: `${leafPem}\n${ca.certPem}`,
+        keyPem: leafKeyPem,
+        caCertPem: ca.certPem,
         sans: normalizedSans,
         fingerprint256: parsed.fingerprint256,
         notAfter: notAfter.toISOString()
@@ -263,10 +383,39 @@ function certMatchesSans(existingSans, neededSans) {
 }
 
 /**
- * Load a persisted self-signed certificate from `dir/cert.json`, or generate and persist a new one
- * if missing, corrupt, near expiry, or missing any requested SAN.
+ * Load a persisted Bridge Root CA from `dir/ca.json`, or generate and persist a new one
+ * if missing, corrupt, or within 30 days of expiry.
+ */
+export function ensureBridgeCa(dir, { now = new Date() } = {}) {
+    const caPath = path.join(dir, CA_FILE);
+    try {
+        if (fs.existsSync(caPath)) {
+            const stored = JSON.parse(fs.readFileSync(caPath, 'utf8'));
+            if (stored?.certPem && stored?.keyPem && stored?.skiHex) {
+                const parsed = new crypto.X509Certificate(stored.certPem);
+                crypto.createPrivateKey(stored.keyPem);
+                const expiresAt = Date.parse(parsed.validTo);
+                if (parsed.ca && Number.isFinite(expiresAt) && expiresAt - now.getTime() > RENEW_BEFORE_MS) {
+                    return stored;
+                }
+            }
+        }
+    } catch {
+        // Regenerate if stored CA is unreadable or invalid.
+    }
+
+    const created = generateBridgeCa({ now });
+    writeAtomicJson(caPath, created);
+    return created;
+}
+
+/**
+ * Load a persisted CA-signed server certificate from `dir/cert.json`, or generate and persist a new one
+ * if missing, corrupt, near expiry, not signed by the persistent CA, or missing any requested SAN.
  */
 export function ensureMobileCert(dir, { sans = [], now = new Date() } = {}) {
+    const ca = ensureBridgeCa(dir, { now });
+    const caPubKey = crypto.createPublicKey(ca.certPem);
     const filePath = path.join(dir, CERT_FILE);
     const neededSans = normalizeSans(sans);
     try {
@@ -279,11 +428,13 @@ export function ensureMobileCert(dir, { sans = [], now = new Date() } = {}) {
                 if (
                     Number.isFinite(expiresAt) &&
                     expiresAt - now.getTime() > RENEW_BEFORE_MS &&
-                    certMatchesSans(stored.sans, neededSans)
+                    certMatchesSans(stored.sans, neededSans) &&
+                    parsed.verify(caPubKey)
                 ) {
                     return {
                         certPem: stored.certPem,
                         keyPem: stored.keyPem,
+                        caCertPem: ca.certPem,
                         sans: stored.sans,
                         fingerprint256: parsed.fingerprint256,
                         notAfter: new Date(expiresAt).toISOString(),
@@ -296,7 +447,7 @@ export function ensureMobileCert(dir, { sans = [], now = new Date() } = {}) {
         // Regenerate if stored cert is unreadable or invalid.
     }
 
-    const created = generateSelfSignedCert({ sans: neededSans, now });
+    const created = generateSignedServerCert({ sans: neededSans, ca, now });
     writeAtomicJson(filePath, created);
     return { ...created, reused: false };
 }

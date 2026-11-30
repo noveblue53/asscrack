@@ -80,10 +80,23 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         return data;
     }
 
+    function extractPairingToken(raw) {
+        const trimmed = String(raw || '').trim();
+        if (!trimmed) return '';
+        try {
+            const parsed = new URL(trimmed);
+            const t = parsed.searchParams.get('t');
+            if (t) return t.trim();
+        } catch {
+            // Not a URL; treat as raw token.
+        }
+        return trimmed;
+    }
+
     async function pair(token, label = '') {
         return requestJson('/api/pair', {
             method: 'POST',
-            body: { token: String(token || '').trim(), label: String(label || '').trim() }
+            body: { token: extractPairingToken(token), label: String(label || '').trim() }
         });
     }
 

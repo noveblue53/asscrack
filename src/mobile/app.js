@@ -3,6 +3,23 @@ import { createBridgeTransport } from './transport.js';
 const transport = createBridgeTransport();
 const byId = id => document.getElementById(id);
 
+const THEMES = {
+    'aero-classic': { name: 'Aero Classic', frameMid: '#245d42' },
+    'aero-night': { name: 'Aero Night', frameMid: '#18487d' },
+    'aero-black': { name: 'Aero Black', frameMid: '#242a2e' },
+    'aero-midnight': { name: 'Aero Midnight', frameMid: '#373451' },
+    pearl: { name: 'Pearl', frameMid: '#debf9f' },
+    'amber-terminal': { name: 'Amber Terminal', frameMid: '#362819' },
+    'winamp-slate': { name: 'Winamp Slate & Amber', frameMid: '#282f3a' },
+    'crt-phosphor': { name: 'CRT Phosphor Green', frameMid: '#122818' },
+    'classic-mirc': { name: 'Classic mIRC', frameMid: '#0a2e66' }
+};
+const THEME_KEY = 'asscrack.theme.v1';
+const CRT_KEY = 'asscrack.crt.v1';
+const INSTALL_SEEN_KEY = 'asscrack.installPrompted.v1';
+const NAME_COLORS = 8;
+const GROUP_MS = 5 * 60 * 1000;
+
 const pairScreen = byId('pair-screen');
 const appScreen = byId('app-screen');
 const pairForm = byId('pair-form');
@@ -10,14 +27,19 @@ const pairTokenInput = byId('pair-token');
 const pairLabelInput = byId('pair-label');
 const pairError = byId('pair-error');
 const pairSubmit = byId('pair-submit');
+const pairInstallBtn = byId('pair-install-btn');
 
+const themeColorMeta = byId('theme-color-meta');
 const roomTitle = byId('room-title');
 const channelSubtitle = byId('channel-subtitle');
+const channelSelect = byId('channel-select');
 const connDot = byId('conn-dot');
 const guardBanner = byId('guard-banner');
 const emptyRoom = byId('empty-room');
 const emptyOpenRooms = byId('empty-open-rooms');
 const messagesEl = byId('messages');
+const jumpLatestBtn = byId('jump-latest');
+const jumpUnread = byId('jump-unread');
 const typingBar = byId('typing-bar');
 const whisperBar = byId('whisper-bar');
 const whisperLabel = byId('whisper-label');
@@ -33,7 +55,22 @@ const leaveRoomBtn = byId('leave-room-btn');
 
 const membersDrawer = byId('members-drawer');
 const membersBtn = byId('members-btn');
+const membersCount = byId('members-count');
+const drawerMembersCount = byId('drawer-members-count');
 const membersList = byId('members-list');
+
+const themeOpenBtn = byId('theme-open-btn');
+const themeCurrentLabel = byId('theme-current-label');
+const themeModal = byId('theme-modal');
+const themeCloseBtn = byId('theme-close');
+const themeGrid = byId('theme-grid');
+const themeCrtToggle = byId('theme-crt');
+
+const installOpenBtn = byId('install-open-btn');
+const installModal = byId('install-modal');
+const installCloseBtn = byId('install-close');
+const installSkipBtn = byId('install-skip-btn');
+const installPromptBtn = byId('install-prompt-btn');
 
 const imageModal = byId('image-modal');
 const imageModalImg = byId('image-modal-img');
@@ -54,12 +91,109 @@ const state = {
     selfName: ''
 };
 
+const themeButtons = new Map();
 let typingTimer = null;
 let typingSent = false;
+let unreadBelow = 0;
+
+function readStorage(key) {
+    try {
+        return window.localStorage?.getItem(key) ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function writeStorage(key, value) {
+    try {
+        window.localStorage?.setItem(key, String(value));
+    } catch {
+        // Ignore unavailable storage
+    }
+}
+
+function applyTheme(id) {
+    const themeId = Object.hasOwn(THEMES, id) ? id : 'aero-classic';
+    const meta = THEMES[themeId];
+    document.documentElement.dataset.theme = themeId;
+    if (themeColorMeta) themeColorMeta.setAttribute('content', meta.frameMid);
+    if (themeCurrentLabel) themeCurrentLabel.textContent = meta.name;
+    for (const [choice, button] of themeButtons) {
+        button.setAttribute('aria-pressed', String(choice === themeId));
+    }
+}
+
+function applyCrt(enabled) {
+    const on = Boolean(enabled);
+    if (on) document.documentElement.dataset.crt = 'true';
+    else delete document.documentElement.dataset.crt;
+    if (themeCrtToggle) themeCrtToggle.checked = on;
+}
+
+function initThemes() {
+    if (themeGrid) {
+        themeGrid.replaceChildren();
+        for (const [id, meta] of Object.entries(THEMES)) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'theme-choice';
+            btn.setAttribute('aria-pressed', 'false');
+
+            const preview = document.createElement('span');
+            preview.className = 'theme-preview';
+            preview.dataset.theme = id;
+            for (const part of ['mini-frame', 'mini-buddies', 'mini-chat', 'mini-map', 'mini-composer']) {
+                const span = document.createElement('span');
+                span.className = part;
+                preview.appendChild(span);
+            }
+
+            const caption = document.createElement('span');
+            caption.className = 'theme-caption';
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'theme-name';
+            nameSpan.textContent = meta.name;
+            const check = document.createElement('span');
+            check.className = 'theme-check';
+            check.textContent = '✓';
+            caption.append(nameSpan, check);
+
+            btn.append(preview, caption);
+            btn.addEventListener('click', () => {
+                applyTheme(id);
+                writeStorage(THEME_KEY, id);
+                if (themeModal) themeModal.hidden = true;
+            });
+            themeButtons.set(id, btn);
+            themeGrid.appendChild(btn);
+        }
+    }
+
+    const savedTheme = readStorage(THEME_KEY);
+    applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'aero-classic');
+    applyCrt(readStorage(CRT_KEY) === 'true');
+}
+
+function nameColorClass(name) {
+    let hash = 0;
+    for (const ch of String(name || '')) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+    return `nc${hash % NAME_COLORS}`;
+}
+
+function firstLetter(name) {
+    const first = Array.from(String(name || '').trim())[0];
+    return first ? first.toUpperCase() : '?';
+}
+
+function activeChannelName() {
+    const ch = state.channels.find(c => c.id === state.activeChannelId);
+    return ch?.name || state.activeChannelId || 'general';
+}
 
 function showPairScreen(message = '') {
     appScreen.hidden = true;
     pairScreen.hidden = false;
+    document.body.classList.remove('in-app');
     pairError.hidden = !message;
     pairError.textContent = message;
 }
@@ -67,6 +201,7 @@ function showPairScreen(message = '') {
 function showAppScreen() {
     pairScreen.hidden = true;
     appScreen.hidden = false;
+    document.body.classList.add('in-app');
 }
 
 function formatTime(ts) {
@@ -78,20 +213,40 @@ function formatTime(ts) {
     }
 }
 
+function isNearBottom() {
+    if (!messagesEl) return true;
+    if (messagesEl.scrollHeight <= messagesEl.clientHeight) return true;
+    return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= 48;
+}
+
+function updateJumpLatest() {
+    if (!jumpLatestBtn) return;
+    if (unreadBelow <= 0 || !state.activeRoom) {
+        jumpLatestBtn.hidden = true;
+        if (jumpUnread) jumpUnread.textContent = '';
+    } else {
+        jumpLatestBtn.hidden = false;
+        if (jumpUnread) jumpUnread.textContent = String(unreadBelow);
+    }
+}
+
 function renderTopbar() {
     if (!state.activeRoom) {
         roomTitle.textContent = 'No room open';
         channelSubtitle.textContent = 'Select a saved room';
+        if (channelSelect) channelSelect.hidden = true;
         emptyRoom.hidden = false;
         messagesEl.hidden = true;
         typingBar.hidden = true;
         composer.hidden = true;
         leaveRoomBtn.hidden = true;
+        unreadBelow = 0;
+        updateJumpLatest();
     } else {
         roomTitle.textContent = state.activeRoom.name || 'Room';
-        const ch = state.channels.find(c => c.id === state.activeChannelId);
-        const chName = ch?.name || state.activeChannelId || 'general';
+        const chName = activeChannelName();
         channelSubtitle.textContent = state.activeRoom.topic ? `#${chName} — ${state.activeRoom.topic}` : `#${chName}`;
+        if (channelSelect) channelSelect.hidden = false;
         emptyRoom.hidden = true;
         messagesEl.hidden = false;
         typingBar.hidden = false;
@@ -107,7 +262,24 @@ function renderTopbar() {
         guardBanner.textContent = '';
     }
 
-    membersBtn.textContent = `Peers (${state.members.length})`;
+    const countText = String(state.members.length);
+    if (membersCount) membersCount.textContent = countText;
+    else if (membersBtn) membersBtn.textContent = `Buddies (${countText})`;
+    if (drawerMembersCount) drawerMembersCount.textContent = countText;
+}
+
+async function selectChannel(channelId) {
+    state.activeChannelId = channelId || 'general';
+    renderTopbar();
+    renderRoomsAndChannels();
+    renderWhisperBar();
+    try {
+        const res = await transport.switchChannel(state.activeChannelId);
+        state.messages = res.messages ?? [];
+        renderMessages({ forceScroll: true });
+    } catch {
+        // Keep existing view on error
+    }
 }
 
 function renderRoomsAndChannels() {
@@ -146,62 +318,85 @@ function renderRoomsAndChannels() {
 
     channelsSection.hidden = !state.activeRoom;
     channelsList.replaceChildren();
+    if (channelSelect) channelSelect.replaceChildren();
+
     for (const ch of state.channels) {
         const li = document.createElement('li');
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'list-item' + (ch.id === state.activeChannelId ? ' active' : '');
         btn.textContent = `# ${ch.name || ch.id}`;
-        btn.addEventListener('click', async () => {
-            state.activeChannelId = ch.id;
+        btn.addEventListener('click', () => {
             roomsDrawer.hidden = true;
-            renderTopbar();
-            try {
-                const res = await transport.switchChannel(ch.id);
-                state.messages = res.messages ?? [];
-                renderMessages();
-            } catch {
-                // Keep existing view on error
-            }
+            void selectChannel(ch.id);
         });
         li.appendChild(btn);
         channelsList.appendChild(li);
+
+        if (channelSelect) {
+            const opt = document.createElement('option');
+            opt.value = ch.id;
+            opt.textContent = `#${ch.name || ch.id}`;
+            opt.selected = ch.id === state.activeChannelId;
+            channelSelect.appendChild(opt);
+        }
     }
+    if (channelSelect) channelSelect.value = state.activeChannelId;
 }
 
 function renderMembers() {
     membersList.replaceChildren();
     for (const m of state.members) {
+        const isSelf = Boolean(m.peerId && m.peerId === state.selfPeerId);
         const li = document.createElement('li');
+        if (isSelf) li.className = 'self';
+
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'list-item';
-        const left = document.createElement('span');
-        const dot = document.createElement('span');
+        btn.className = 'buddy-row';
+
+        const displayName = m.name || m.peerId?.slice(0, 8) || 'Buddy';
         const pState = m.presence?.state || 'available';
-        dot.className = `presence-dot ${pState}`;
-        left.appendChild(dot);
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = m.name || m.peerId?.slice(0, 8) || 'Peer';
-        left.appendChild(nameSpan);
-        if (m.presence?.note) {
-            const noteSpan = document.createElement('span');
-            noteSpan.className = 'muted';
-            noteSpan.textContent = ` — ${m.presence.note}`;
-            left.appendChild(noteSpan);
+
+        const avatar = document.createElement('span');
+        avatar.className = `avatar ${nameColorClass(displayName)}`;
+        avatar.dataset.presence = pState;
+        avatar.textContent = firstLetter(displayName);
+        btn.appendChild(avatar);
+
+        const nameWrap = document.createElement('span');
+        nameWrap.className = 'buddy-name';
+        const nameText = document.createElement('span');
+        nameText.className = 'buddy-name-text';
+        nameText.textContent = displayName;
+        nameWrap.appendChild(nameText);
+        if (isSelf) {
+            const you = document.createElement('span');
+            you.className = 'you-mark';
+            you.textContent = ' (you)';
+            nameWrap.appendChild(you);
         }
-        btn.appendChild(left);
+        btn.appendChild(nameWrap);
 
         if (m.isHost) {
-            const badge = document.createElement('span');
-            badge.className = 'badge';
-            badge.textContent = 'Host';
-            btn.appendChild(badge);
+            const host = document.createElement('span');
+            host.className = 'host-mark';
+            host.textContent = 'HOST';
+            btn.appendChild(host);
         }
 
-        if (m.peerId && m.peerId !== state.selfPeerId) {
+        const note = m.presence?.note;
+        if (note || pState === 'away' || pState === 'dnd') {
+            const pres = document.createElement('span');
+            pres.className = 'presence-mark';
+            pres.dataset.presence = pState;
+            pres.textContent = note || (pState === 'away' ? 'Away' : 'Do not disturb');
+            btn.appendChild(pres);
+        }
+
+        if (m.peerId && !isSelf) {
             btn.addEventListener('click', () => {
-                state.whisperTarget = { peerId: m.peerId, name: m.name || m.peerId.slice(0, 8) };
+                state.whisperTarget = { peerId: m.peerId, name: displayName };
                 renderWhisperBar();
                 membersDrawer.hidden = true;
                 msgInput.focus();
@@ -218,7 +413,7 @@ function renderWhisperBar() {
     if (!state.whisperTarget) {
         whisperBar.hidden = true;
         whisperLabel.textContent = '';
-        msgInput.placeholder = 'Message...';
+        msgInput.placeholder = `Message #${activeChannelName()}`;
     } else {
         whisperBar.hidden = false;
         whisperLabel.textContent = `Whispering to ${state.whisperTarget.name}`;
@@ -237,29 +432,37 @@ function renderTyping() {
     }
 }
 
-function appendMessageElement(item) {
+function isSameMessageGroup(prev, item) {
+    if (!prev || !item) return false;
+    if (prev.isWhisper || item.isWhisper) return false;
+    if (Boolean(prev.own) !== Boolean(item.own)) return false;
+    if ((prev.from || 'Buddy') !== (item.from || 'Buddy')) return false;
+    return Math.abs((item.time || 0) - (prev.time || 0)) < GROUP_MS;
+}
+
+function appendMessageElement(item, cont = false) {
     const li = document.createElement('li');
-    li.className = 'msg' + (item.own ? ' own' : '') + (item.isWhisper ? ' whisper' : '');
+    li.className = 'msg' + (item.own ? ' own' : '') + (item.isWhisper ? ' whisper' : '') + (cont ? ' cont' : '');
     if (item.id) li.dataset.msgId = item.id;
 
-    const head = document.createElement('div');
-    head.className = 'msg-head';
-    const from = document.createElement('span');
-    from.className = 'msg-from';
-    from.textContent = item.isWhisper
-        ? (item.own ? `Whisper to ${item.toName || 'peer'}` : `Whisper from ${item.from || 'peer'}`)
-        : (item.from || 'Peer');
-    const time = document.createElement('span');
-    time.className = 'msg-time';
-    time.textContent = formatTime(item.time);
-    head.append(from, time);
-    li.appendChild(head);
+    if (!item.own || item.isWhisper) {
+        const senderLabel = item.isWhisper
+            ? (item.own ? `Whisper to ${item.toName || 'buddy'}` : `Whisper from ${item.from || 'buddy'}`)
+            : (item.from || 'Buddy');
+        const from = document.createElement('span');
+        from.className = `from ${nameColorClass(item.from || senderLabel)}`;
+        from.textContent = senderLabel;
+        li.appendChild(from);
+    }
+
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble-text';
 
     if (item.text) {
-        const body = document.createElement('div');
+        const body = document.createElement('span');
         body.className = 'msg-text';
         body.textContent = item.text;
-        li.appendChild(body);
+        bubble.appendChild(body);
     }
 
     if (item.attachment?.kind === 'image' && item.attachment?.id) {
@@ -275,21 +478,42 @@ function appendMessageElement(item) {
         img.addEventListener('error', () => {
             img.hidden = true;
         });
-        li.appendChild(img);
+        bubble.appendChild(img);
     }
 
+    const time = document.createElement('span');
+    time.className = 'msg-time';
+    time.textContent = formatTime(item.time);
+    bubble.appendChild(time);
+
+    li.appendChild(bubble);
     messagesEl.appendChild(li);
 }
 
-function renderMessages() {
+function renderMessages({ forceScroll = false, countUnread = false } = {}) {
+    const prevScrollTop = messagesEl.scrollTop;
+    const shouldScroll = forceScroll || isNearBottom();
+
     const combined = [
         ...state.messages.filter(m => (m.channelId || 'general') === state.activeChannelId),
         ...state.whispers
     ].sort((a, b) => (a.time || 0) - (b.time || 0));
 
     messagesEl.replaceChildren();
-    for (const item of combined) appendMessageElement(item);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    let prev = null;
+    for (const item of combined) {
+        appendMessageElement(item, isSameMessageGroup(prev, item));
+        prev = item;
+    }
+
+    if (shouldScroll) {
+        unreadBelow = 0;
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+    } else {
+        messagesEl.scrollTop = prevScrollTop;
+        if (countUnread) unreadBelow += 1;
+    }
+    updateJumpLatest();
 }
 
 function applySnapshot(snap, { resetRoom = false } = {}) {
@@ -318,7 +542,7 @@ function applySnapshot(snap, { resetRoom = false } = {}) {
     renderRoomsAndChannels();
     renderMembers();
     renderWhisperBar();
-    renderMessages();
+    renderMessages({ forceScroll: roomChanged });
     renderTyping();
 }
 
@@ -343,14 +567,14 @@ transport.onEvent('message', msg => {
         state.messages.push(msg);
     }
     if ((msg.channelId || 'general') === state.activeChannelId) {
-        renderMessages();
+        renderMessages({ forceScroll: msg.own === true, countUnread: msg.own !== true });
     }
 });
 
 transport.onEvent('whisper', w => {
     if (!w) return;
     state.whispers.push({ ...w, isWhisper: true });
-    renderMessages();
+    renderMessages({ forceScroll: w.own === true, countUnread: w.own !== true });
 });
 
 transport.onEvent('typing', data => {
@@ -438,7 +662,7 @@ composer.addEventListener('submit', async ev => {
                 own: true,
                 isWhisper: true
             });
-            renderMessages();
+            renderMessages({ forceScroll: true });
         } else {
             await transport.sendMessage(text, state.activeChannelId);
         }
@@ -467,6 +691,23 @@ msgInput.addEventListener('input', () => {
     }
 });
 
+channelSelect?.addEventListener('change', () => {
+    void selectChannel(channelSelect.value);
+});
+
+messagesEl.addEventListener('scroll', () => {
+    if (isNearBottom() && unreadBelow > 0) {
+        unreadBelow = 0;
+        updateJumpLatest();
+    }
+});
+
+jumpLatestBtn?.addEventListener('click', () => {
+    unreadBelow = 0;
+    updateJumpLatest();
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+});
+
 byId('nav-btn').addEventListener('click', () => { roomsDrawer.hidden = false; });
 byId('empty-open-rooms').addEventListener('click', () => { roomsDrawer.hidden = false; });
 byId('rooms-close').addEventListener('click', () => { roomsDrawer.hidden = true; });
@@ -475,6 +716,63 @@ roomsDrawer.addEventListener('click', ev => { if (ev.target === roomsDrawer) roo
 membersBtn.addEventListener('click', () => { membersDrawer.hidden = false; });
 byId('members-close').addEventListener('click', () => { membersDrawer.hidden = true; });
 membersDrawer.addEventListener('click', ev => { if (ev.target === membersDrawer) membersDrawer.hidden = true; });
+
+themeOpenBtn?.addEventListener('click', () => {
+    roomsDrawer.hidden = true;
+    if (themeModal) themeModal.hidden = false;
+});
+themeCloseBtn?.addEventListener('click', () => { if (themeModal) themeModal.hidden = true; });
+themeModal?.addEventListener('click', ev => { if (ev.target === themeModal) themeModal.hidden = true; });
+themeCrtToggle?.addEventListener('change', () => {
+    applyCrt(themeCrtToggle.checked);
+    writeStorage(CRT_KEY, themeCrtToggle.checked);
+});
+
+const isStandalone = window.navigator?.standalone === true || window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+if (isStandalone) {
+    if (installOpenBtn) installOpenBtn.hidden = true;
+    if (pairInstallBtn) pairInstallBtn.hidden = true;
+}
+
+function dismissInstallModal() {
+    if (installModal) installModal.hidden = true;
+    writeStorage(INSTALL_SEEN_KEY, '1');
+}
+
+function maybeShowPreliminaryInstall() {
+    if (!isStandalone && !readStorage(INSTALL_SEEN_KEY) && installModal) {
+        installModal.hidden = false;
+    }
+}
+
+let deferredInstallPrompt = null;
+window.addEventListener?.('beforeinstallprompt', ev => {
+    ev.preventDefault?.();
+    deferredInstallPrompt = ev;
+    if (installPromptBtn) installPromptBtn.hidden = false;
+});
+installPromptBtn?.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    const ev = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    installPromptBtn.hidden = true;
+    try {
+        await ev.prompt();
+        await ev.userChoice;
+    } catch {
+        // Ignore cancelled or failed install prompt.
+    }
+});
+installOpenBtn?.addEventListener('click', () => {
+    roomsDrawer.hidden = true;
+    if (installModal) installModal.hidden = false;
+});
+pairInstallBtn?.addEventListener('click', () => {
+    if (installModal) installModal.hidden = false;
+});
+installCloseBtn?.addEventListener('click', dismissInstallModal);
+installSkipBtn?.addEventListener('click', dismissInstallModal);
+installModal?.addEventListener('click', ev => { if (ev.target === installModal) dismissInstallModal(); });
 
 whisperClear.addEventListener('click', () => {
     state.whisperTarget = null;
@@ -502,7 +800,30 @@ imageModal.addEventListener('click', () => {
     imageModalImg.src = '';
 });
 
+document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape') return;
+    if (!imageModal.hidden) {
+        imageModal.hidden = true;
+        imageModalImg.src = '';
+    } else if (themeModal && !themeModal.hidden) {
+        themeModal.hidden = true;
+    } else if (installModal && !installModal.hidden) {
+        dismissInstallModal();
+    } else if (!roomsDrawer.hidden) {
+        roomsDrawer.hidden = true;
+    } else if (!membersDrawer.hidden) {
+        membersDrawer.hidden = true;
+    }
+});
+
+initThemes();
+
 async function boot() {
+    try {
+        window.navigator?.serviceWorker?.register?.('/sw.js')?.catch?.(() => {});
+    } catch {
+        // Service worker registration is optional.
+    }
     const params = new URLSearchParams(window.location.search);
     const token = params.get('t');
     if (token) {
@@ -511,6 +832,7 @@ async function boot() {
             await transport.pair(token);
         } catch (err) {
             showPairScreen(err.message);
+            maybeShowPreliminaryInstall();
             return;
         }
     }
@@ -520,6 +842,7 @@ async function boot() {
     } catch {
         showPairScreen();
     }
+    maybeShowPreliminaryInstall();
 }
 
 void boot();
