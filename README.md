@@ -5,7 +5,7 @@
 # ASSCRACK
 
 **Carve out your own crack of the internet.**<br>
-<sub>Voice, chat, files, music, and screen share for you and your friends — no server, no sign-up, just your PCs.</sub>
+<sub>Voice, chat, files, music, and screen share for you and your friends.</sub>
 
 <sub><b>A</b>utomated <b>S</b>erver <b>S</b>witch in <b>C</b>ase <b>R</b>elays <b>A</b>re <b>C</b>rashed or <b>K</b>illed</sub>
 
