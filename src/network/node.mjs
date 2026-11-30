@@ -644,7 +644,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     let peerRoster = { hostId: null, members: [] }
     function rosterLine() {
         const members = voiceRelay.receivers().filter(p => sessions.has(p)).sort()
-            .map(p => ({ peerId: p, channel: channelOfPeer(p) })).slice(0, MAX_ROSTER)
+            .map(p => ({ peerId: p, channel: channelOfPeer(p) ?? GENERAL_VOICE_CHANNEL })).slice(0, MAX_ROSTER)
         return JSON.stringify({ type: 'voice-roster', v: 1, members })
     }
     function shareRoster() {
@@ -677,7 +677,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         }
         setPeerRoster({ hostId: peerId, members })
     }
-    const channelOfPeer = peerId => peerChannel.get(peerId) ?? GENERAL_VOICE_CHANNEL
+    const channelOfPeer = peerId => peerId === selfId
+        ? (voiceState.inVoice ? voiceState.channel : null)
+        : (peerVoice.has(peerId) ? (peerChannel.get(peerId) ?? GENERAL_VOICE_CHANNEL) : null)
     const MAX_CHANNEL_ID = 64
     // L9 (P10a): the stream ID of a voice line is a string of at most 64 characters (the window uses a UUID).
     const MAX_STREAM_ID = 64
@@ -937,6 +939,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         return list
     }
     const musicFanoutActive = Boolean(musicFanout) && musicDirect !== false
+    let deferMusicTreeDj = false
     let musicTree = null
     musicTree = createMusicTree({
         libp2p: node,
@@ -970,7 +973,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return count
         },
         changed: view => {
-            if (musicFanoutActive) musicTree?.djChanged(view?.dj ?? null, view?.dj && voiceState.inVoice ? voiceState.channel : null)
+            if (musicFanoutActive && !deferMusicTreeDj) {
+                musicTree?.djChanged(view?.dj ?? null, view?.dj && voiceState.inVoice ? voiceState.channel : null)
+            }
             events.emit('music', view)
         },
         notice: value => events.emit('music-notice', value),
@@ -1447,6 +1452,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                         musicRelay.hostChanged()
                         shareRoster()
                         music.voiceChanged()
+                        if (musicFanoutActive) musicTree.peerVoiceChanged(peerId)
                         events.emit('voice-state', {
                             peerId,
                             inVoice: control.inVoice === true,
@@ -1876,19 +1882,30 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             channel: active && voiceChannels.has(channel) ? channel : GENERAL_VOICE_CHANNEL }
         // MU-4: a DJ that leaves its channel sends its last music state before the voice line, thus the next DJ
         // continues at the current position.
-        music.voiceChanged()
+        deferMusicTreeDj = true
+        try {
+            music.voiceChanged()
+        } finally {
+            deferMusicTreeDj = false
+        }
         const line = voiceLine()
         for (const session of sessions.values()) session.send(line)
         // A move inside voice starts the move hold.
         if (before.inVoice && active && before.channel !== voiceState.channel) {
             voiceRelay.channelChanged()
             musicRelay.channelChanged()
-            musicTree.channelChanged()
+            const dj = music.state()?.dj ?? null
+            if (musicFanoutActive) musicTree.djChanged(dj, dj ? voiceState.channel : null)
         } else {
             voiceRelay.hostChanged()
             musicRelay.hostChanged()
             const dj = music.state()?.dj ?? null
-            if (musicFanoutActive) musicTree.djChanged(dj, dj && active ? voiceState.channel : null)
+            if (musicFanoutActive) {
+                musicTree.djChanged(dj, dj && active ? voiceState.channel : null)
+                if (before.inVoice && active && before.deafened !== voiceState.deafened) {
+                    musicTree.channelChanged()
+                }
+            }
         }
         // The channel in use: the window follows it when the node used General in place of an unknown ID.
         return { channel: voiceState.channel }
@@ -3078,6 +3095,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         musicStats: () => musicRelay.stats(),
         musicTreeStats: () => musicTree.stats(),
         musicParent: () => musicTree.parentPeer(),
+        setMusicForwardingCap: cap => musicTree.setForwardingCap(cap),
         music: { state: music.state, add: music.add, addLocal: music.addLocal, skip: music.skip, pause: music.pause,
             remove: music.remove, move: music.move, stop: music.stop, playing: music.playing, ended: music.ended,
             failed: music.failed, progress: music.progress, reset: music.reset },
