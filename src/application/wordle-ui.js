@@ -28,6 +28,7 @@
     let boardTab = 'today';
     const tiles = [];
     const keyButtons = new Map();
+    const isReady = () => !view?.puzzleStatus || view.puzzleStatus === 'ready';
 
     function setRoomStatus(text) {
         const status = byId('status');
@@ -220,15 +221,26 @@
     function renderActions() {
         const actions = byId('wordle-actions');
         const shareBtn = byId('wordle-share');
-        const finished = view && view.status !== 'playing';
+        const retryBtn = byId('wordle-retry');
+        const status = view?.puzzleStatus;
+        const ready = !status || status === 'ready';
+        const finished = ready && view && view.status !== 'playing';
         if (actions) actions.hidden = !finished;
         if (shareBtn) {
             shareBtn.disabled = !finished || view.shared === true;
             shareBtn.textContent = view?.shared ? 'Shared' : 'Share to chat';
         }
+        if (retryBtn) {
+            retryBtn.hidden = status !== 'unavailable';
+            retryBtn.disabled = busy;
+        }
         const dayEl = byId('wordle-day');
         if (dayEl) dayEl.textContent = view?.day ? (view.puzzleNumber ? `#${view.puzzleNumber} · ${view.day}` : view.day) : '';
-        if (view?.status === 'won') {
+        if (status === 'loading') {
+            setDialogStatus("Loading today's NYT Wordle…");
+        } else if (status === 'unavailable') {
+            setDialogStatus(view.puzzleError || "Could not load today's NYT Wordle.");
+        } else if (view?.status === 'won') {
             setDialogStatus(`Solved in ${view.guesses.length}/6 (${view.answer.toUpperCase()})`);
         } else if (view?.status === 'lost') {
             setDialogStatus(`Answer: ${view.answer.toUpperCase()}`);
@@ -283,7 +295,7 @@
     }
 
     async function submitGuess() {
-        if (busy || !view || view.status !== 'playing') return;
+        if (busy || !view || !isReady() || view.status !== 'playing') return;
         if (draft.length !== COLS) {
             setDialogStatus('Not enough letters.');
             return;
@@ -302,7 +314,7 @@
     }
 
     function handleKey(key) {
-        if (!view || view.status !== 'playing' || busy) return;
+        if (!view || !isReady() || view.status !== 'playing' || busy) return;
         if (key === 'Enter') {
             void submitGuess();
         } else if (key === 'Backspace') {
@@ -438,7 +450,7 @@
 
     document.addEventListener('keydown', event => {
         if (!(isWindow || dialog.open) || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (!view || view.status !== 'playing' || busy) return;
+        if (!view || !isReady() || view.status !== 'playing' || busy) return;
         if (event.key === 'Enter' && event.target?.tagName === 'BUTTON' && !event.target.classList?.contains?.('wordle-key')) return;
         if (event.key === 'Enter' || event.key === 'Backspace' || /^[a-zA-Z]$/.test(event.key)) {
             event.preventDefault();
@@ -452,6 +464,18 @@
         void open();
     });
     byId('wordle-close')?.addEventListener('click', close);
+    byId('wordle-retry')?.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        renderActions();
+        setDialogStatus("Loading today's NYT Wordle…");
+        try {
+            await refresh();
+        } finally {
+            busy = false;
+            renderActions();
+        }
+    });
     byId('wordle-share')?.addEventListener('click', () => void share());
     byId('wordle-copy')?.addEventListener('click', async () => {
         if (!view?.shareText) return;

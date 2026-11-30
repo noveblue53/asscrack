@@ -1,7 +1,7 @@
 // Daily Wordle persistence per room tag in wordle.json of the profile.
 // Stores own progress, streak stats, and recent daily room scoreboard entries.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { parseDayMs, parseWordleLine, WORDLE_MAX_DAYS, WORDLE_MAX_GUESSES, WORDLE_MAX_PLAYERS } from '../network/wordle.mjs';
+import { parseDayMs, parseWordleLine, puzzleNumber, WORDLE_MAX_DAYS, WORDLE_MAX_GUESSES, WORDLE_MAX_PLAYERS } from '../network/wordle.mjs';
 
 const MAX_ROOMS = 64;
 const MAX_KEY = 128;
@@ -16,7 +16,8 @@ function validOwn(own) {
     const guesses = own.guesses.filter(w => typeof w === 'string' && WORD_RE.test(w));
     if (guesses.length !== own.guesses.length) return null;
     const status = own.status === 'won' || own.status === 'lost' || own.status === 'playing' ? own.status : 'playing';
-    return { day: own.day, guesses, status, shared: own.shared === true };
+    const source = own.source === 'nyt' ? 'nyt' : 'local';
+    return { day: own.day, guesses, status, shared: own.shared === true, source };
 }
 
 function validStreak(streak) {
@@ -65,10 +66,23 @@ function validBoard(board) {
     return out;
 }
 
+function validPuzzleEntry(day, entry) {
+    if (parseDayMs(day) === null || !entry || typeof entry !== 'object') return null;
+    const answer = typeof entry.answer === 'string' ? entry.answer.trim().toLowerCase() : '';
+    if (!WORD_RE.test(answer)) return null;
+    const number = Number.isInteger(entry.number) && entry.number >= 0 ? entry.number : puzzleNumber(day);
+    return { answer, number };
+}
+
 export function wordleStore(file) {
     const rooms = new Map();
+    const puzzles = new Map();
     try {
         const saved = JSON.parse(readFileSync(file, 'utf8'));
+        for (const [day, entry] of Object.entries(saved?.puzzles ?? {}).slice(-WORDLE_MAX_DAYS)) {
+            const valid = validPuzzleEntry(day, entry);
+            if (valid) puzzles.set(day, valid);
+        }
         for (const [tag, data] of Object.entries(saved?.rooms ?? {}).slice(0, MAX_ROOMS)) {
             if (!validKey(tag) || !data || typeof data !== 'object') continue;
             rooms.set(tag, {
@@ -81,13 +95,32 @@ export function wordleStore(file) {
     } catch { /* No file yet, or a file that is not valid: start empty. */ }
 
     function write() {
-        const data = { v: 1, rooms: {} };
+        const data = { v: 1, puzzles: {}, rooms: {} };
+        for (const [day, entry] of puzzles) data.puzzles[day] = entry;
         for (const [tag, state] of rooms) data.rooms[tag] = state;
         writeFileSync(file + '.tmp', JSON.stringify(data));
         renameSync(file + '.tmp', file);
     }
 
     return {
+        loadPuzzle(day) {
+            const entry = puzzles.get(day);
+            return entry ? { ...entry } : null;
+        },
+        loadPuzzles() {
+            const out = {};
+            for (const [day, entry] of puzzles) out[day] = { ...entry };
+            return out;
+        },
+        savePuzzle(day, entry) {
+            const valid = validPuzzleEntry(day, entry);
+            if (!valid) return false;
+            puzzles.delete(day);
+            puzzles.set(day, valid);
+            while (puzzles.size > WORDLE_MAX_DAYS) puzzles.delete(puzzles.keys().next().value);
+            write();
+            return true;
+        },
         load(tag) {
             const data = rooms.get(tag);
             if (!data) return null;

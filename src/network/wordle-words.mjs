@@ -1,4 +1,5 @@
-// shortcut: curated ~2,000-word dictionary bundled locally; swap in a larger list if players hit missing obscure words.
+import { readFileSync } from 'node:fs';
+
 const ANSWERS_RAW =
     'about above abuse actor acute admit adopt adult after again agent agree ahead alarm album alert ' +
     'alike alive allow alone along alter among anger angle angry apart apple apply arena argue arise ' +
@@ -391,6 +392,9 @@ export const WORDLE_ANSWERS = Object.freeze(normalizeWordList(ANSWERS_RAW));
 
 const validSet = new Set(WORDLE_ANSWERS);
 for (const word of normalizeWordList(EXTRA_VALID_RAW)) validSet.add(word);
+for (const word of normalizeWordList(readFileSync(new URL('./wordle-valid-words.txt', import.meta.url), 'utf8'))) {
+    validSet.add(word);
+}
 
 export const WORDLE_VALID = validSet;
 

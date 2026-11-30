@@ -118,8 +118,14 @@
   gap: 8px;
 }
 
-.wordle-actions[hidden] {
+.wordle-actions[hidden],
+#wordle-retry[hidden] {
   display: none;
+}
+
+#wordle-retry {
+  padding: 5px 12px;
+  font-size: 13px;
 }
 
 .wordle-keyboard {

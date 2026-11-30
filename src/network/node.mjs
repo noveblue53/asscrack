@@ -216,7 +216,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     updates = null,
     // Profile pictures (avatar.mjs): the picture hub of the app { own(), subscribe(fn) }, or null: no picture lines.
     avatars = null, avatarLimits = {},
-    wordleStore = null } = {}) {
+    wordleStore = null, wordleFetch = null } = {}) {
     if (typeof room !== 'string') throw new TypeError('room must be a string')
     const key = parseRoomKey(roomKey)
     if (membership && !key) throw new TypeError('Protected rooms require a room key')
@@ -340,6 +340,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         broadcast: line => [...sessions.values()].filter(s => s.send(JSON.stringify(line))).length,
         allow: roomRateLimit(20, 120),
         store: wordleStore,
+        fetchPuzzle: wordleFetch,
         changed: view => events.emit('wordle', view)
     })
     // Profile pictures: the same trust as a name (memberAllowed).
@@ -3071,7 +3072,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         attachmentSourceOnline: attachments.sourceOnline,
         sendRecord,
         readyCheck: ready.state, openReady: ready.open, voteReady: ready.vote, closeReady: ready.close, resetReady: ready.reset,
-        wordleState: wordle.state, wordleGuess: wordle.guess, wordleMarkShared: wordle.markShared,
+        wordleState: wordle.state, wordleSync: wordle.sync, wordleGuess: wordle.guess, wordleMarkShared: wordle.markShared,
         setTyping: active => { if (!stopped && !selfIdle && typeof active === 'boolean') typing.edited(active) },
         // Returns the number of sessions that accepted the line.
         send: text => sendRecord(text).accepted,

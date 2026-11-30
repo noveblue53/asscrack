@@ -14,8 +14,9 @@ export const WORDLE_MAX_PLAYERS = 64;
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ROW_RE = /^[gyb]{5}$/;
 const WORD_RE = /^[a-z]{5}$/;
-const EPOCH_MS = Date.UTC(2026, 10, 1); // 2026-11-01
+const EPOCH_MS = Date.UTC(2021, 5, 19); // 2021-06-19 NYT Wordle launch
 const DAY_MS = 86400000;
+const NYT_URL = day => `https://www.nytimes.com/svc/wordle/v2/${day}.json`;
 
 export function wordleRoomTag(roomKey, roomName) {
     if (typeof roomKey === 'string' && roomKey) {
@@ -58,7 +59,22 @@ export function dayIndex(day) {
 }
 
 export function puzzleNumber(day) {
-    return dayIndex(day) + 1;
+    return dayIndex(day);
+}
+
+export async function fetchNytWordle(day, { fetchImpl = globalThis.fetch, timeoutMs = 6000 } = {}) {
+    if (parseDayMs(day) === null) throw new Error('Invalid Wordle day.');
+    const res = await fetchImpl(NYT_URL(day), {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { Accept: 'application/json' }
+    });
+    if (!res?.ok) throw new Error(`NYT Wordle HTTP ${res?.status ?? 'error'}`);
+    const data = await res.json();
+    const answer = typeof data?.solution === 'string' ? data.solution.trim().toLowerCase() : '';
+    if (!WORD_RE.test(answer)) throw new Error('Invalid NYT Wordle response.');
+    const number = Number.isInteger(data.days_since_launch) && data.days_since_launch >= 0
+        ? data.days_since_launch : puzzleNumber(day);
+    return { day, answer, number, source: 'nyt' };
 }
 
 // Deterministic cycle shuffle over WORDLE_ANSWERS: no repeats within a full cycle, identical across all peers.
@@ -164,17 +180,35 @@ export function createWordle({
     changed = () => {},
     allow = () => true,
     store = null,
+    fetchPuzzle = null,
     now = () => Date.now()
 }) {
     let stopped = false;
+    const nytMode = typeof fetchPuzzle === 'function';
     const loaded = store?.load?.(roomTag) ?? null;
+
+    const puzzles = new Map();
+    const cachedPuzzles = store?.loadPuzzles?.();
+    if (cachedPuzzles && typeof cachedPuzzles === 'object') {
+        for (const [day, entry] of Object.entries(cachedPuzzles)) {
+            if (parseDayMs(day) === null || !entry || !WORD_RE.test(String(entry.answer ?? ''))) continue;
+            const num = Number.isInteger(entry.number) && entry.number >= 0 ? entry.number : puzzleNumber(day);
+            puzzles.set(day, { answer: entry.answer, number: num });
+        }
+    }
+    const inflight = new Map();
+    const lastError = new Map();
 
     let own = loaded?.own ? {
         day: loaded.own.day,
         guesses: loaded.own.guesses.map(w => String(w)),
         status: loaded.own.status,
-        shared: loaded.own.shared === true
+        shared: loaded.own.shared === true,
+        source: loaded.own.source === 'nyt' ? 'nyt' : 'local'
     } : null;
+    if (nytMode && own && own.source !== 'nyt') {
+        own = null;
+    }
 
     const streak = {
         current: Number.isInteger(loaded?.streak?.current) ? loaded.streak.current : 0,
@@ -247,9 +281,17 @@ export function createWordle({
         const today = utcDay(now());
         pruneDays(today);
         if (!own || own.day !== today) {
-            own = { day: today, guesses: [], status: 'playing', shared: false };
+            own = { day: today, guesses: [], status: 'playing', shared: false, source: nytMode ? 'nyt' : 'local' };
         }
         return today;
+    }
+
+    function resolvePuzzle(day) {
+        if (!nytMode) {
+            return { answer: dailyWord(roomTag, day), number: puzzleNumber(day), source: 'local' };
+        }
+        const cached = puzzles.get(day);
+        return cached ? { answer: cached.answer, number: cached.number, source: 'nyt' } : null;
     }
 
     function persist() {
@@ -315,16 +357,22 @@ export function createWordle({
     function view() {
         const today = ensureToday();
         const prev = previousDay(today);
-        const answer = dailyWord(roomTag, today);
-        const evaluated = own.guesses.map(word => ({ word, marks: evaluateGuess(word, answer) }));
-        const finished = own.status !== 'playing';
+        const puzzle = resolvePuzzle(today);
+        const answer = puzzle?.answer ?? null;
+        const ready = Boolean(answer);
+        const evaluated = ready ? own.guesses.map(word => ({ word, marks: evaluateGuess(word, answer) })) : [];
+        const finished = ready && own.status !== 'playing';
         const rows = evaluated.map(g => g.marks);
         const currentStreak = effectiveStreak(today);
         const entry = board.get(today)?.get(selfPlayerId);
         const yesterdayBoard = prev ? scoreboardFor(prev) : [];
+        const loading = !ready && inflight.has(today);
         return {
             day: today,
-            puzzleNumber: puzzleNumber(today),
+            puzzleNumber: puzzle?.number ?? puzzleNumber(today),
+            puzzleStatus: ready ? 'ready' : (loading ? 'loading' : 'unavailable'),
+            puzzleSource: nytMode ? 'nyt' : 'local',
+            puzzleError: ready || loading ? null : (lastError.get(today) ?? "Could not load today's NYT Wordle."),
             selfPlayerId,
             status: own.status,
             guesses: evaluated,
@@ -350,7 +398,7 @@ export function createWordle({
             scoreboard: scoreboardFor(today),
             yesterday: yesterdayBoard.length ? {
                 day: prev,
-                puzzleNumber: puzzleNumber(prev),
+                puzzleNumber: puzzles.get(prev)?.number ?? puzzleNumber(prev),
                 scoreboard: yesterdayBoard
             } : null
         };
@@ -358,13 +406,45 @@ export function createWordle({
 
     const emit = () => { if (!stopped) changed(view()); };
 
+    async function sync() {
+        if (!nytMode || stopped) return view();
+        const today = ensureToday();
+        if (puzzles.has(today)) return view();
+        let pending = inflight.get(today);
+        if (!pending) {
+            pending = (async () => {
+                try {
+                    const res = await fetchPuzzle(today);
+                    const ans = String(res?.answer ?? '').trim().toLowerCase();
+                    if (!WORD_RE.test(ans)) throw new Error('Invalid NYT Wordle answer.');
+                    const num = Number.isInteger(res?.number) && res.number >= 0 ? res.number : puzzleNumber(today);
+                    const entry = { answer: ans, number: num };
+                    puzzles.set(today, entry);
+                    lastError.delete(today);
+                    store?.savePuzzle?.(today, entry);
+                } catch {
+                    lastError.set(today, "Could not load today's NYT Wordle. Check your internet connection and retry.");
+                } finally {
+                    inflight.delete(today);
+                    emit();
+                }
+            })();
+            inflight.set(today, pending);
+            emit();
+        }
+        await pending;
+        return view();
+    }
+
     function guess(rawWord) {
         const today = ensureToday();
+        const puzzle = resolvePuzzle(today);
+        if (!puzzle) throw new Error("Today's NYT Wordle is not loaded yet.");
         if (own.status !== 'playing') throw new Error("Today's puzzle is already finished.");
         const word = String(rawWord ?? '').trim().toLowerCase();
         if (!WORD_RE.test(word)) throw new Error('Enter a 5-letter word.');
-        if (!isValidWord(word)) throw new Error('Not in word list.');
-        const answer = dailyWord(roomTag, today);
+        const answer = puzzle.answer;
+        if (!isValidWord(word) && word !== answer) throw new Error('Not in word list.');
         own.guesses.push(word);
         const marks = evaluateGuess(word, answer);
         const won = marks === 'ggggg';
@@ -458,8 +538,13 @@ export function createWordle({
         if (line) send(peerId, line);
     }
 
+    if (nytMode && !puzzles.has(utcDay(now()))) {
+        void sync();
+    }
+
     return {
         state: () => view(),
+        sync,
         guess,
         markShared,
         handle,

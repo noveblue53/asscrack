@@ -8,6 +8,7 @@ import {
     createWordle,
     dailyWord,
     evaluateGuess,
+    fetchNytWordle,
     formatShareText,
     nextDay,
     parseWordleLine,
@@ -19,6 +20,7 @@ import { wordleStore } from '../src/application/wordle-store.mjs';
 
 test('wordle dictionary has valid unique 5-letter lowercase words', () => {
     assert.ok(WORDLE_ANSWERS.length >= 450);
+    assert.ok(WORDLE_VALID.size >= 12000);
     assert.equal(new Set(WORDLE_ANSWERS).size, WORDLE_ANSWERS.length);
     for (const w of WORDLE_ANSWERS) {
         assert.match(w, /^[a-z]{5}$/);
@@ -26,6 +28,7 @@ test('wordle dictionary has valid unique 5-letter lowercase words', () => {
     }
     assert.equal(isValidWord('CRANE'), true);
     assert.equal(isValidWord('adieu'), true);
+    assert.equal(isValidWord('salet'), true);
     for (const w of ['words', 'games', 'trees', 'saved', 'lines', 'rooms']) {
         assert.equal(isValidWord(w), true, w);
     }
@@ -41,7 +44,7 @@ test('dailyWord is deterministic per room and has zero repeats across a full cyc
     assert.equal(dailyWord(tagA, '2026-11-30'), dailyWord(tagA, '2026-11-30'));
 
     const seen = new Set();
-    const startMs = Date.UTC(2026, 10, 1);
+    const startMs = Date.UTC(2021, 5, 19);
     for (let i = 0; i < WORDLE_ANSWERS.length; i++) {
         const day = utcDay(startMs + i * 86400000);
         seen.add(dailyWord(tagA, day));
@@ -171,7 +174,8 @@ test('groupStreak, winner, puzzleNumber, and yesterday scoreboard work across da
         let emits = 0;
 
         assert.equal(nextDay('2026-11-29'), '2026-11-30');
-        assert.equal(puzzleNumber('2026-11-01'), 1);
+        assert.equal(puzzleNumber('2021-06-19'), 0);
+        assert.equal(puzzleNumber('2026-11-30'), 1990);
 
         const w = createWordle({
             roomTag: tag,
@@ -246,6 +250,96 @@ test('wordleStore recovers from corrupt JSON', () => {
         const store = wordleStore(file);
         assert.equal(store.load('missing'), null);
         assert.equal(formatShareText({ day: '2026-11-30', status: 'lost', rows: Array(6).fill('bbbbb'), streak: 0 }).startsWith('Wordle 2026-11-30 X/6'), true);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('fetchNytWordle parses NYT puzzle JSON and rejects errors', async () => {
+    let seenUrl = '';
+    const ok = await fetchNytWordle('2026-11-30', {
+        fetchImpl: async url => {
+            seenUrl = url;
+            return { ok: true, status: 200, async json() { return { solution: 'WORTH', days_since_launch: 1990 }; } };
+        }
+    });
+    assert.equal(seenUrl, 'https://www.nytimes.com/svc/wordle/v2/2026-11-30.json');
+    assert.deepEqual(ok, { day: '2026-11-30', answer: 'worth', number: 1990, source: 'nyt' });
+
+    await assert.rejects(() => fetchNytWordle('2026-11-30', {
+        fetchImpl: async () => ({ ok: false, status: 503 })
+    }), /503/);
+
+    await assert.rejects(() => fetchNytWordle('2026-11-30', {
+        fetchImpl: async () => ({ ok: true, status: 200, async json() { return { solution: 'nope' }; } })
+    }), /Invalid NYT Wordle/);
+});
+
+test('createWordle in NYT mode caches puzzle, never falls back to local word, retries cleanly, and resets legacy local own', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'asscrack-wordle-nyt-'));
+    try {
+        const file = join(dir, 'wordle.json');
+        const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+        const tag = wordleRoomTag('room-nyt', 'NYT Room');
+
+        // Seed pre-upgrade local own progress for today (without source: 'nyt').
+        writeFileSync(file, JSON.stringify({
+            v: 1,
+            rooms: {
+                [tag]: {
+                    own: { day: '2026-11-30', guesses: ['crane'], status: 'playing', shared: false },
+                    streak: { current: 0, best: 0, lastWonDay: null, played: 0, won: 0 },
+                    groupStreak: { current: 0, best: 0, lastDay: null },
+                    board: {}
+                }
+            }
+        }));
+
+        let fail = true;
+        let fetches = 0;
+        const w = createWordle({
+            roomTag: tag,
+            selfPlayerId: 'dev-self',
+            selfName: () => 'Parker',
+            store: wordleStore(file),
+            now: () => nowMs,
+            fetchPuzzle: async day => {
+                fetches += 1;
+                if (fail) throw new Error('offline');
+                return { day, answer: 'qwert', number: 1990, source: 'nyt' };
+            }
+        });
+
+        // Initial fetch failed -> unavailable, never falls back to local word, legacy local guesses cleared.
+        const vFail = await w.sync();
+        assert.equal(vFail.puzzleStatus, 'unavailable');
+        assert.equal(vFail.puzzleSource, 'nyt');
+        assert.equal(vFail.guesses.length, 0);
+        assert.throws(() => w.guess('crane'), /not loaded/i);
+
+        // Retry succeeds -> ready, and NYT solution is accepted even if not in dictionary.
+        fail = false;
+        const vReady = await w.sync();
+        assert.equal(vReady.puzzleStatus, 'ready');
+        assert.equal(vReady.puzzleNumber, 1990);
+        const vWon = w.guess('qwert');
+        assert.equal(vWon.status, 'won');
+        assert.equal(vWon.answer, 'qwert');
+
+        // Reload offline -> cached puzzle loads from wordle.json without calling fetchPuzzle again.
+        const prevFetches = fetches;
+        const w2 = createWordle({
+            roomTag: tag,
+            selfPlayerId: 'dev-self',
+            store: wordleStore(file),
+            now: () => nowMs,
+            fetchPuzzle: async () => { fetches += 1; throw new Error('should not fetch'); }
+        });
+        const vCached = await w2.sync();
+        assert.equal(fetches, prevFetches);
+        assert.equal(vCached.puzzleStatus, 'ready');
+        assert.equal(vCached.status, 'won');
+        assert.equal(vCached.answer, 'qwert');
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
