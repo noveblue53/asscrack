@@ -153,6 +153,10 @@ export function createMobileBridge({
     sendWhisper = async () => { throw new Error('Not in a room'); },
     sendTyping = () => {},
     getMediaPreview = async () => null,
+    getWordle = async () => null,
+    guessWordle = async () => { throw new Error('Not in a room'); },
+    shareWordle = async () => { throw new Error('Not in a room'); },
+    getAvatar = async () => null,
     onStateChanged = () => {},
     log = () => {}
 } = {}) {
@@ -552,6 +556,73 @@ export function createMobileBridge({
                 sendJson(res, 200, { ok: true });
             } catch (err) {
                 sendJson(res, 400, { error: err?.message || 'Failed to update typing' });
+            }
+            return;
+        }
+
+        if (method === 'GET' && pathname === '/api/wordle') {
+            try {
+                const view = await getWordle();
+                if (!view) {
+                    sendJson(res, 404, { error: 'Wordle unavailable' });
+                    return;
+                }
+                sendJson(res, 200, view);
+            } catch (err) {
+                sendJson(res, err?.status || 400, { error: err?.message || 'Failed to load Wordle' });
+            }
+            return;
+        }
+
+        if (method === 'POST' && pathname === '/api/wordle/guess') {
+            let body;
+            try {
+                body = await readJsonBody(req);
+            } catch (err) {
+                sendJson(res, err.status || 400, { error: err.message });
+                return;
+            }
+            try {
+                const view = await guessWordle(typeof body?.word === 'string' ? body.word : '');
+                sendJson(res, 200, view);
+            } catch (err) {
+                sendJson(res, err?.status || 400, { error: err?.message || 'Invalid guess' });
+            }
+            return;
+        }
+
+        if (method === 'POST' && pathname === '/api/wordle/share') {
+            try {
+                const view = await shareWordle();
+                sendJson(res, 200, view);
+            } catch (err) {
+                sendJson(res, err?.status || 400, { error: err?.message || 'Failed to share Wordle' });
+            }
+            return;
+        }
+
+        if (method === 'GET' && pathname.startsWith('/api/avatar/')) {
+            const hash = pathname.slice('/api/avatar/'.length);
+            if (!/^[a-f0-9]{16,64}$/i.test(hash)) {
+                sendJson(res, 400, { error: 'Invalid avatar hash' });
+                return;
+            }
+            try {
+                const avatar = await getAvatar(hash.toLowerCase());
+                if (!avatar?.bytes?.length) {
+                    sendJson(res, 404, { error: 'Avatar unavailable' });
+                    return;
+                }
+                const buf = Buffer.isBuffer(avatar.bytes) ? avatar.bytes : Buffer.from(avatar.bytes);
+                res.writeHead(200, {
+                    ...BASE_HEADERS,
+                    'Cache-Control': 'private, max-age=31536000, immutable',
+                    'Content-Type': avatar.mime || 'image/png',
+                    'Content-Length': String(buf.length)
+                });
+                res.end(buf);
+            } catch {
+                sendJson(res, 404, { error: 'Avatar unavailable' });
             }
             return;
         }

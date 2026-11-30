@@ -111,6 +111,10 @@
           <ul id="channels-list" class="list-col"></ul>
         </section>
         <section class="drawer-section">
+          <span class="section-label">Games</span>
+          <button id="wordle-open-btn" type="button" class="list-item" hidden>Daily Wordle</button>
+        </section>
+        <section class="drawer-section">
           <span class="section-label">Appearance</span>
           <button id="theme-open-btn" type="button" class="list-item">
             <span>Theme…</span>
@@ -177,6 +181,30 @@
 
   <div id="image-modal" class="image-modal" hidden>
     <img id="image-modal-img" alt="Image preview">
+  </div>
+
+  <div id="wordle-modal" class="modal-backdrop" hidden>
+    <section class="wordle-dialog panel" role="dialog" aria-labelledby="wordle-title">
+      <header class="panel-head drawer-head">
+        <div>
+          <h2 id="wordle-title">Daily Wordle</h2>
+          <span id="wordle-meta" class="muted"></span>
+        </div>
+        <button id="wordle-close" type="button">Close</button>
+      </header>
+      <div class="wordle-body">
+        <p id="wordle-status" class="wordle-status"></p>
+        <div id="wordle-grid" class="wordle-grid" role="grid" aria-label="Wordle board"></div>
+        <div id="wordle-keyboard" class="wordle-keyboard" aria-label="Wordle keyboard"></div>
+        <div class="wordle-actions">
+          <button id="wordle-share-btn" type="button" class="primary" hidden>Share to #general</button>
+        </div>
+        <section class="wordle-board-section">
+          <span class="section-label">Scoreboard</span>
+          <ul id="wordle-scoreboard" class="wordle-scoreboard"></ul>
+        </section>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="/app.js"></script>

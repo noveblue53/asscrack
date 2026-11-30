@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile PWA Daily Wordle, profile avatars, and live typing indicators** (`src/application/mobile-bridge.mjs`, `src/application/main.js`, `src/mobile/transport.js`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-bridge.test.mjs`, `test/mobile-client.test.mjs`):
+  - Added authenticated `/api/wordle`, `/api/wordle/guess`, `/api/wordle/share`, and `/api/avatar/:hash` (strict 16-64 hex hash check) routes to `mobile-bridge.mjs`, plus live `wordle` and `typing` SSE events.
+  - Added profile avatar rendering in mobile chat and buddy rows, auto-hiding live typing indicators above the mobile composer, and a mobile Daily Wordle modal with keyboard input, share-to-chat, and scoreboard.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-bridge.test.mjs test/mobile-client.test.mjs` (`15` pass, `0` fail).
+
 - **Room-wide opt-in jukebox and top-of-chat "Now playing" strip** (`src/network/music.mjs`, `src/network/node.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-window-preload.cjs`, `src/application/music-popout.mjs`, `src/application/music.js`, `src/application/music-viz.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-relay.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-source.test.mjs`, `test/music-viz.test.mjs`):
   - Decoupled room music from voice channels into one room-wide opt-in jukebox (`JUKEBOX_CHANNEL`, `setTunedIn`, `listen` op, and `musicAuthorized`) so members can queue and listen without joining voice, and untuned peers receive no music frames.
   - Moved `#music-bar` to the top of the chat panel with a scrolling `.music-marquee` title and a `Tune in` / `Tuned in` toggle (`#music-listen`), showing a compact preview strip when a DJ is active while untuned.
