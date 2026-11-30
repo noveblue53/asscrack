@@ -40,6 +40,8 @@ import { createSavedRooms, makeProtector } from './saved-rooms.mjs';
 import { roomFingerprint } from './room-archive.mjs';
 import * as voiceSettings from './voice-settings.mjs';
 import { listeningRoomTag, listeningStore } from './listening-store.mjs';
+import { wordleStore } from './wordle-store.mjs';
+import { wordleRoomTag } from '../network/wordle.mjs';
 import { ALERT_KEYS, attentionSettings, createAttention, muteStore, roomMuteId, overlayDotBitmap, overlayShareBitmap } from './attention.mjs';
 import { localServerRegistry, repairPortableIdentity, windowsIdentity } from './windows-identity.mjs';
 import { createPttHook } from './ptt-hook.mjs';
@@ -1272,6 +1274,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
         options.musicResolve = request => music.resolve(request);
         options.screen = { ...options.screen, maxChildren: effectiveScreenForwardingCap(), hubForwarding: effectiveScreenHubForwarding() };
         options.fileSwarmOptions = { ...options.fileSwarmOptions, seedingEnabled: swarmSeeding };
+        options.wordleStore = wordleRoomsStore();
         try {
             node = await createAsscrackNode(options);
         } catch (err) {
@@ -1382,6 +1385,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
+    onLive('wordle', data => sendToWindow('asscrack:wordle', data));
     // Room music: the view and the notices (titles: not in the event log), and the frames of the DJ (no decode here).
     onLive('music', data => { sendToWindow('asscrack:music', data); musicPopout.view(data); });
     onLive('music-notice', data => { sendToWindow('asscrack:music-notice', data); musicPopout.notice(data); });
@@ -1491,6 +1495,8 @@ function forgetHints(row) {
         listeningChoicesStore().removeRoom(tag);
         screenListeningChoicesStore().removeRoom(tag);
     }
+    const wTag = row?.roomKey ? wordleRoomTag(row.roomKey, row.name) : null;
+    if (wTag) wordleRoomsStore().removeRoom(wTag);
 }
 
 // Saved rooms (milestone 6). The check of a roomId from the window.
@@ -2257,6 +2263,11 @@ handleRoomIpc('asscrack:set-voice', (_event, state) => {
 
 // G4: the listening choice of each person, per room, in the profile. The key is the device ID of the room membership.
 // A room with no membership has no stable identity of a person (the libp2p peer ID is new at each start): no save.
+let wordleRooms = null;
+function wordleRoomsStore() {
+    wordleRooms ??= wordleStore(path.join(app.getPath('userData'), 'wordle.json'));
+    return wordleRooms;
+}
 let listeningChoices = null;
 function listeningChoicesStore() {
     listeningChoices ??= listeningStore(path.join(app.getPath('userData'), 'listening.json'));
@@ -2376,6 +2387,16 @@ handleRoomIpc('asscrack:ready-vote', (_event, id, vote) => {
 handleRoomIpc('asscrack:ready-close', (_event, id) => {
     if (!node) throw new Error('Not logged in');
     return node.closeReady(id);
+});
+
+handleRoomIpc('asscrack:wordle-state', () => node?.wordleState() ?? null);
+handleRoomIpc('asscrack:wordle-guess', (_event, word) => {
+    if (!node) throw new Error('Not logged in');
+    return node.wordleGuess(typeof word === 'string' ? word : '');
+});
+handleRoomIpc('asscrack:wordle-shared', () => {
+    if (!node) throw new Error('Not logged in');
+    return node.wordleMarkShared();
 });
 
 handleRoomIpc('asscrack:host', () => {

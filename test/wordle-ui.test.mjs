@@ -1,0 +1,108 @@
+// Daily Wordle UI test in fake DOM (renderer-fixture.mjs) backed by real wordle.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { loadRoomWindow, settle } from './helpers/renderer-fixture.mjs';
+import { createClock } from './helpers/fake-clock.mjs';
+import { createWordle, dailyWord, wordleRoomTag } from '../src/network/wordle.mjs';
+import { WORDLE_ANSWERS } from '../src/network/wordle-words.mjs';
+
+const SELF = 'self-peer-id';
+const SAM = '12D3KooWsamAAAAAAaaaa01';
+
+const WORDLE_ELS = [
+    { id: 'room-options', children: [{ id: 'wordle-open', tag: 'button' }] },
+    { id: 'wordle-dialog', tag: 'dialog', children: [
+        { id: 'wordle-title', tag: 'h2' },
+        { id: 'wordle-day', tag: 'span' },
+        { id: 'wordle-close', tag: 'button' },
+        { id: 'wordle-grid', tag: 'div' },
+        { id: 'wordle-status', tag: 'p' },
+        { id: 'wordle-actions', tag: 'div', hidden: true, children: [
+            { id: 'wordle-share', tag: 'button' },
+            { id: 'wordle-copy', tag: 'button' }
+        ] },
+        { id: 'wordle-keyboard', tag: 'div' },
+        { id: 'wordle-stats', tag: 'div' },
+        { id: 'wordle-board-empty', tag: 'p' },
+        { id: 'wordle-scoreboard', tag: 'ul' }
+    ] }
+];
+
+test('wordle-ui opens via /wordle, accepts guesses, updates scoreboard, and shares to chat', async () => {
+    const clock = createClock();
+    const tag = wordleRoomTag('room-ui', 'Game Night');
+    let f = null;
+    const copied = [];
+    const posted = [];
+
+    const wordle = createWordle({
+        roomTag: tag,
+        selfPlayerId: SELF,
+        selfName: () => 'Parker',
+        playerIdOf: p => p,
+        nameOf: p => (p === SAM ? 'Sam' : p),
+        changed: view => f?.handlers.onWordle(view),
+        now: () => Date.UTC(2026, 10, 30, 12, 0, 0)
+    });
+
+    f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => wordle.state(),
+            guessWordle: async word => wordle.guess(word),
+            markWordleShared: async () => wordle.markShared(),
+            copyText: async text => { copied.push(text); }
+        }
+    });
+    f.window.roomChat = { postText: async text => { posted.push(text); return true; } };
+    await f.login('Parker');
+
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+    assert.equal(f.el('wordle-dialog').open, true);
+
+    // Invalid word shows error in dialog.
+    for (const ch of 'zzzzz') f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(f.el('wordle-status').textContent, 'Not in word list.');
+
+    // Clear draft with Backspace and type winning word via keyboard.
+    for (let i = 0; i < 5; i++) f.document.dispatchEvent(new f.Event('keydown', { key: 'Backspace' }));
+    const answer = dailyWord(tag, '2026-11-30');
+    const wrong = WORDLE_ANSWERS.find(w => w !== answer);
+    for (const ch of wrong) f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(f.window.wordleUi.view().status, 'playing');
+
+    for (const ch of answer) {
+        f.el('wordle-keyboard').querySelector(`[data-key="${ch.toUpperCase()}"]`).click();
+    }
+    f.el('wordle-keyboard').querySelector('[data-key="Enter"]').click();
+    await settle();
+
+    assert.equal(f.window.wordleUi.view().status, 'won');
+    assert.equal(f.el('wordle-actions').hidden, false);
+    assert.equal(f.el('wordle-scoreboard').children.length, 1);
+
+    // Copy and share to chat.
+    f.el('wordle-copy').click();
+    await settle();
+    assert.equal(copied.length, 1);
+    assert.match(copied[0], /^Wordle 2026-11-30 2\/6\n/);
+
+    f.el('wordle-share').click();
+    await settle();
+    assert.equal(posted.length, 1);
+    assert.equal(f.el('wordle-share').disabled, true);
+    assert.equal(f.el('wordle-share').textContent, 'Shared');
+
+    // Reset closes dialog.
+    f.window.wordleUi.reset();
+    assert.equal(f.el('wordle-dialog').open, false);
+});

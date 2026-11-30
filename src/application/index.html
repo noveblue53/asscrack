@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="avatars.css">
   <link rel="stylesheet" href="voice-channels.css">
   <link rel="stylesheet" href="ready-check.css">
+  <link rel="stylesheet" href="wordle.css">
   <link rel="stylesheet" href="music.css">
   <link rel="stylesheet" href="friends.css">
   <link rel="stylesheet" href="screen.css">
@@ -365,6 +366,7 @@
             <button id="activity-open" type="button" aria-haspopup="dialog" aria-controls="room-activity">Room activity</button>
             <button id="leave-room" class="btn-danger" type="button" aria-haspopup="dialog" aria-controls="leave-dialog">Leave room…</button>
             <button id="ready-open" type="button" title="Ready check (/ready)">Ready check</button>
+            <button id="wordle-open" type="button" aria-haspopup="dialog" aria-controls="wordle-dialog" title="Daily Wordle (/wordle)">Wordle</button>
           </div>
           <!-- Diagnostics (1.0.1, diagnostics-ui.js). -->
           <div class="room-menu-actions" id="diag-room-actions">
@@ -431,6 +433,30 @@
           <h2 id="channel-title">Create public channel</h2><label>Channel name <input type="text" id="channel-name" required maxlength="80" autocomplete="off"></label>
           <p id="channel-error" role="status"></p><button id="channel-cancel" type="button">Cancel</button><button>Create channel</button>
         </form></dialog>
+        <dialog id="wordle-dialog" aria-labelledby="wordle-title">
+          <header class="wordle-head">
+            <h2 id="wordle-title">Daily Wordle</h2>
+            <span id="wordle-day" class="wordle-day"></span>
+            <button id="wordle-close" type="button">Close</button>
+          </header>
+          <div class="wordle-body">
+            <div class="wordle-play">
+              <div id="wordle-grid" class="wordle-grid" role="grid" aria-label="Wordle board"></div>
+              <p id="wordle-status" role="status" aria-live="polite"></p>
+              <div id="wordle-actions" class="wordle-actions" hidden>
+                <button id="wordle-share" type="button">Share to chat</button>
+                <button id="wordle-copy" type="button">Copy grid</button>
+              </div>
+              <div id="wordle-keyboard" class="wordle-keyboard" role="group" aria-label="Wordle keyboard"></div>
+            </div>
+            <aside class="wordle-side" aria-label="Room scoreboard">
+              <div id="wordle-stats" class="wordle-stats"></div>
+              <h3 id="wordle-board-title">Room scoreboard</h3>
+              <p id="wordle-board-empty">No scores yet today.</p>
+              <ul id="wordle-scoreboard" class="wordle-scoreboard"></ul>
+            </aside>
+          </div>
+        </dialog>
         <!-- find.js: Ctrl+F shows this bar. It searches the lines in the list now. -->
         <div id="find-bar" role="search" aria-label="Find in chat" hidden>
           <input type="text" id="find-input" placeholder="Find in chat" aria-label="Find in chat" aria-describedby="find-count" autocomplete="off" spellcheck="false">
@@ -1062,6 +1088,7 @@
   <script src="voice-channels-ui.js"></script>
   <script src="typing.js"></script>
   <script src="ready-check-ui.js"></script>
+  <script src="wordle-ui.js"></script>
   <script src="music-ui.js"></script>
   <script src="music-viz-core.js"></script>
   <script src="music-viz.js"></script>

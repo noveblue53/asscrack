@@ -7,6 +7,7 @@ import { createDiagRequests } from './diag-requests.mjs'
 import { createWhispers } from './whispers.mjs'
 import { createTyping } from './typing.mjs'
 import { createReadyCheck } from './ready-check.mjs'
+import { createWordle, wordleRoomTag } from './wordle.mjs'
 import { createUpdateSpread } from './update-spread.mjs'
 import { createAvatarLines } from './avatar.mjs'
 import { peerFailureLimit, roomRateLimit } from './room-rate-limit.mjs'
@@ -214,7 +215,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     // P9C: the update hub of the app (update-spread.mjs), or null: no update lines.
     updates = null,
     // Profile pictures (avatar.mjs): the picture hub of the app { own(), subscribe(fn) }, or null: no picture lines.
-    avatars = null, avatarLimits = {} } = {}) {
+    avatars = null, avatarLimits = {},
+    wordleStore = null } = {}) {
     if (typeof room !== 'string') throw new TypeError('room must be a string')
     const key = parseRoomKey(roomKey)
     if (membership && !key) throw new TypeError('Protected rooms require a room key')
@@ -322,6 +324,24 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         changed: view => events.emit('ready', view)
     })
     events.on('peer-left', ({ peerId, left }) => ready.left(peerId, left))
+    const wordle = createWordle({
+        roomTag: wordleRoomTag(key ? roomKey : null, room),
+        selfPlayerId: membership ? membership.id : selfId,
+        selfName: () => (typeof name === 'string' && name.trim()) || selfId.slice(-8),
+        playerIdOf: peerId => membership ? (memberPeers.get(peerId)?.deviceId ?? null) : peerId,
+        nameOf: peerId => {
+            if (!membership) return memberName(peerId)
+            for (const [p, member] of memberPeers) {
+                if (member.deviceId === peerId && sessions.has(p)) return memberName(p)
+            }
+            return deviceNames.get(peerId) ?? peerId.slice(-8)
+        },
+        send: (peerId, line) => sessions.get(peerId)?.send(JSON.stringify(line)) === true,
+        broadcast: line => [...sessions.values()].filter(s => s.send(JSON.stringify(line))).length,
+        allow: roomRateLimit(20, 120),
+        store: wordleStore,
+        changed: view => events.emit('wordle', view)
+    })
     // Profile pictures: the same trust as a name (memberAllowed).
     const avatarLines = createAvatarLines({ hub: avatars, sessionFor: peerId => sessions.get(peerId),
         sessions: () => [...sessions], allowed: memberAllowed, emit: (type, data) => events.emit(type, data), limits: avatarLimits })
@@ -1364,6 +1384,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                     else if (control.type === 'topic' && sessions.get(peerId) === session) topic.handle(peerId, control)
                     else if (control.type === 'history' && sessions.get(peerId) === session) handleHistory(peerId, control)
                     else if (control.type === 'ready' && sessions.get(peerId) === session) ready.handle(peerId, control)
+                    else if (control.type === 'wordle' && sessions.get(peerId) === session) wordle.handle(peerId, control)
                     else if (control.type === 'music' && sessions.get(peerId) === session) music.handle(peerId, control)
                     else if ((control.type === 'app-version' || control.type === 'update-manifest') && sessions.get(peerId) === session) updateSpread.handle(peerId, session, control)
                     else if (control.type === 'bye') {
@@ -1581,6 +1602,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         // M4: the host sends its current roster on a new session.
         if (election.isHost() && voiceRelay.receivers().length > 0) session.send(rosterLine())
         ready.opened(peerId)
+        wordle.opened(peerId)
         music.opened(peerId)
         screen.opened(peerId)
         broadcastLinks()
@@ -3049,6 +3071,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         attachmentSourceOnline: attachments.sourceOnline,
         sendRecord,
         readyCheck: ready.state, openReady: ready.open, voteReady: ready.vote, closeReady: ready.close, resetReady: ready.reset,
+        wordleState: wordle.state, wordleGuess: wordle.guess, wordleMarkShared: wordle.markShared,
         setTyping: active => { if (!stopped && !selfIdle && typeof active === 'boolean') typing.edited(active) },
         // Returns the number of sessions that accepted the line.
         send: text => sendRecord(text).accepted,
@@ -3197,6 +3220,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             whispers.stop()
             typing.stop()
             ready.stop()
+            wordle.stop()
             music.close()
             clearTimeout(upnpRenewTimer)
             clearInterval(redialTimer)
