@@ -183,4 +183,30 @@ test('127.0.0.1 setUpnp(false) unmaps active friend UPnP mappings immediately wi
     await waitFor(() => mapped.length === 2, 're-enabling UPnP maps again', 3000);
 });
 
+test('127.0.0.1 friendBasePortForDevice is deterministic, per-device, and stays in [47200, 49151]', { timeout: 15000 }, async t => {
+    const { FRIEND_BASE_PORT, FRIEND_CAP, friendBasePortForDevice } = await import('../src/application/friend-links.mjs');
+    const base1 = friendBasePortForDevice('device-alpha');
+    const base2 = friendBasePortForDevice('device-beta');
+    assert.equal(friendBasePortForDevice('device-alpha'), base1);
+    assert.notEqual(base1, base2);
+    for (const base of [base1, base2]) {
+        assert.ok(base >= FRIEND_BASE_PORT, `base ${base} < ${FRIEND_BASE_PORT}`);
+        assert.ok(base + FRIEND_CAP - 1 <= 49151, `base ${base} + cap exceeds 49151`);
+    }
+
+    const A = makeProfile(t, 'a'), B = makeProfile(t, 'b');
+    t.after(() => { A.rooms.close(); B.rooms.close(); });
+    const { roomA, roomB } = await protectedRoomPair(t, A, B);
+    const linksA = await startLinks(t, A, { basePort: undefined, discovery: false, nodeOptions: { allowPrivateFullNode: true } });
+    const linksB = await startLinks(t, B, { basePort: undefined, discovery: false });
+    linksA.attachRoom(roomA);
+    linksB.attachRoom(roomB);
+    const { friendA, friendB } = await befriend(linksA, linksB, roomA, roomB);
+    const portA = Number(/\/tcp\/(\d+)/.exec(linksA.nodeOf(friendA).getMultiaddrs()[0])[1]);
+    const portB = Number(/\/tcp\/(\d+)/.exec(linksB.nodeOf(friendB).getMultiaddrs()[0])[1]);
+    assert.equal(portA, friendBasePortForDevice(A.identity.id));
+    assert.equal(portB, friendBasePortForDevice(B.identity.id));
+    assert.notEqual(portA, portB);
+});
+
 });

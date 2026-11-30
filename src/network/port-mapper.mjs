@@ -61,6 +61,18 @@ export function selectUpnpLocalIpv4({ interfaces = networkInterfaces(), defaultG
     return (rfc1918 ?? entries[0]).address
 }
 
+export function upnpMappingDescription({ description, localAddress, publicPort, localPort } = {}) {
+    if (typeof description === 'string' && description.trim().length > 0) return description.trim().slice(0, 64)
+    const host = typeof localAddress === 'string' && net.isIPv4(localAddress) ? localAddress : null
+    const port = Number.isInteger(publicPort) ? publicPort : (Number.isInteger(localPort) ? localPort : 0)
+    return host ? `ASSCRACK-${host}-${port}` : `ASSCRACK-${port}`
+}
+
+export function isPortConflictError(err) {
+    const msg = String(err?.message ?? err ?? '')
+    return /\b(718|729)\b|conflict/i.test(msg)
+}
+
 export function createPortMapper(client = new UPnP(), options = {}) {
     const pmpOption = options.pmp
     const pmpTimeout = options.pmpTimeout ?? 2000
@@ -68,12 +80,12 @@ export function createPortMapper(client = new UPnP(), options = {}) {
     let pmpClient = null
     let closed = false
 
-    function mapping({ publicPort, localPort, localAddress, ttl }) {
+    function mapping({ publicPort, localPort, localAddress, ttl, description }) {
         return {
             public: publicPort,
             private: { port: localPort, host: localAddress },
             protocol: 'TCP',
-            description: 'ASSCRACK',
+            description: upnpMappingDescription({ description, localAddress, publicPort, localPort }),
             ttl
         }
     }
@@ -170,7 +182,7 @@ export function createPortMapper(client = new UPnP(), options = {}) {
             try {
                 return await client.portMapping(mapping(opts))
             } catch (upnpErr) {
-                if (!pmpAllowed()) throw upnpErr
+                if (!pmpAllowed() || isPortConflictError(upnpErr)) throw upnpErr
                 try {
                     const pmp = ensurePmp()
                     if (!pmp) throw upnpErr

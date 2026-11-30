@@ -17,7 +17,7 @@
 // easy-join part 3: each friend link carries the room announce line and the friend knock (friend-knock.mjs).
 // A line of an event or of lines() never has the code of an invite: an invite line has text '' and invite { state, room }.
 import { EventEmitter } from 'node:events';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { multiaddr } from '@multiformats/multiaddr';
@@ -41,7 +41,15 @@ import { createRateLimit, hereLine, isRefreshLine, newRefreshId, readHere, readW
 // The cap and the ports (design F2). 32 needs the interface cache of main.js (interface-cache.mjs, DECISIONS.md G7a).
 export const FRIEND_CAP = 32;
 export const FRIEND_BASE_PORT = 47200;
+const FRIEND_PORT_END = 49152; // exclusive; stays below Windows ephemeral range (49152-65535)
 export const FRIEND_START_STEP_MS = 500;
+
+export function friendBasePortForDevice(deviceId, { basePort = FRIEND_BASE_PORT, cap = FRIEND_CAP } = {}) {
+    const width = Math.max(1, Number.isInteger(cap) ? cap : FRIEND_CAP);
+    const span = Math.max(1, FRIEND_PORT_END - basePort - width + 1);
+    const offset = createHash('sha256').update(String(deviceId ?? '')).digest().readUInt16BE(0) % span;
+    return basePort + offset;
+}
 // G7b (operator decision 2, 2026-11-21): at most 200 waiting messages for each friend, no expiry. At most 20 lines with
 // no ack at a time. A batch of away lines ends 1.5 s after its last line.
 export const OUTBOX_CAP = 200;
@@ -108,7 +116,7 @@ function ownCandidates(friendNode, roomNode, port) {
 // The test options: basePort (0: port 0 for each friend node), cap, startStep, ackMs, now, setTimer, clearTimer,
 // candidates (false: no candidate), refresh (false: no address refresh), refreshLimits, graceMs, unreachableMs.
 export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = {}, log = () => {},
-    basePort = FRIEND_BASE_PORT, cap = FRIEND_CAP, startStep = FRIEND_START_STEP_MS, ackMs, requestMs, rateMs,
+    basePort = undefined, cap = FRIEND_CAP, startStep = FRIEND_START_STEP_MS, ackMs, requestMs, rateMs,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, candidates = true, discovery = true,
     refresh = true, refreshLimits = {}, graceMs, unreachableMs, avatarOf = () => null } = {}) {
     const events = new EventEmitter();
@@ -251,9 +259,12 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             storePath = hintFiles(saved.name, saved.roomKey).peers;
             try { mkdirSync(path.dirname(storePath), { recursive: true, mode: 0o700 }); } catch { storePath = null; }
         }
+        const resolvedBase = basePort !== undefined
+            ? basePort
+            : (identity?.id ? friendBasePortForDevice(identity.id, { cap }) : FRIEND_BASE_PORT);
         const options = {
             room: saved.name, roomKey: saved.roomKey, membership, name: ownName(saved.userName),
-            port: basePort === 0 ? 0 : basePort + entry.row.slot, upnp: settings.upnp === true, inviteNodes: entry.row.addrs, storePath,
+            port: resolvedBase === 0 ? 0 : resolvedBase + entry.row.slot, upnp: settings.upnp === true, inviteNodes: entry.row.addrs, storePath,
             discovery, discoveryInterval: 60000, redialInterval: 30000, fullNode: 'auto', seedHistory: [], ...nodeOptions
         };
         let node;

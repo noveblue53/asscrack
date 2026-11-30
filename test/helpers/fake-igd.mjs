@@ -27,12 +27,23 @@ export function startIgd(mode = {}) {
         req.on('end', () => {
             const action = /#(\w+)"?$/.exec(String(req.headers.soapaction ?? ''))?.[1] ?? 'unknown'
             const tag = n => new RegExp(`<${n}>([^<]*)</${n}>`).exec(body)?.[1]
-            log.push({ action, extPort: tag('NewExternalPort'), intPort: tag('NewInternalPort'), proto: tag('NewProtocol'), client: tag('NewInternalClient'), ttl: tag('NewLeaseDuration') })
-            const status = action === 'AddPortMapping' ? (mode.addStatus ?? 200) : 200
+            const entry = {
+                action,
+                extPort: tag('NewExternalPort'),
+                intPort: tag('NewInternalPort'),
+                proto: tag('NewProtocol'),
+                client: tag('NewInternalClient'),
+                ttl: tag('NewLeaseDuration'),
+                desc: tag('NewPortMappingDescription')
+            }
+            log.push(entry)
+            const custom = action === 'AddPortMapping' ? mode.onAdd?.(entry) : null
+            const status = custom?.status ?? (action === 'AddPortMapping' ? (mode.addStatus ?? 200) : 200)
+            const errorCode = custom?.errorCode ?? mode.addErrorCode ?? 606
             const answer = () => {
                 res.writeHead(status, { 'Content-Type': 'text/xml' })
                 if (status !== 200) {
-                    res.end('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultstring>UPnPError</faultstring><detail><UPnPError><errorCode>606</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>')
+                    res.end(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultstring>UPnPError</faultstring><detail><UPnPError><errorCode>${errorCode}</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
                     return
                 }
                 if (action === 'GetExternalIPAddress') {
