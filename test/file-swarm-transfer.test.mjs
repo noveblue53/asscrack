@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import * as fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createAsscrackNode, FILE_SWARM_PROTOCOL } from '../src/network/node.mjs'
+import { createFileTransfer } from '../src/network/file-transfer.mjs'
 import { newRoomKey } from '../src/network/invite.mjs'
 
 const PIECE_SIZE = 32768
@@ -346,4 +348,273 @@ test('127.0.0.1: swarm progress emits seeders/seederBytes, swarmStatus tracks up
     const totalUploaded = Object.values(statusA.uploadedTo).reduce((sum, n) => sum + n, 0) +
         Object.values(statusB.uploadedTo).reduce((sum, n) => sum + n, 0)
     assert.ok(totalUploaded >= FILE_SIZE, 'A and B uploadedTo accounts for transferred bytes')
+})
+
+test('127.0.0.1: pauseFile returns false on swarmed receive; cancelFile, peer cancel, and stop do not hang', { timeout: 30000 }, async t => {
+    const ctx = await setupNodes(2)
+    t.after(() => cleanup(ctx))
+    const [a, b] = ctx.nodes
+    const { buf, sha256 } = makePayload(FILE_SIZE, 51)
+    const srcFile = path.join(ctx.dir, 'cancel-swarm.bin')
+    await fsp.writeFile(srcFile, buf)
+
+    // 1. Self cancelFile while pieces hang
+    const offers1 = []
+    const cancelled1 = []
+    b.events.on('file-offer', e => offers1.push(e))
+    b.events.on('file-cancelled', e => { if (e.direction === 'receive') cancelled1.push(e) })
+
+    const gate1 = gateSwarmPieces(b, a.peerId, () => 'hang')
+    const offer1 = await a.offerFile(srcFile, b.peerId, { swarm: true })
+    await waitFor(() => offers1.some(e => e.offerId === offer1.offerId), 'offer 1 reached B')
+    assert.equal(b.acceptFile(offer1.offerId), true)
+    await waitFor(() => b.swarmStatus().some(s => s.sha256 === sha256), 'B entered receiveSwarm')
+
+    assert.equal(b.pauseFile(offer1.offerId), false, 'pauseFile must return false on swarmed receive')
+    assert.equal(b.cancelFile(offer1.offerId), true)
+    gate1.release()
+    await waitFor(() => cancelled1.some(e => e.offerId === offer1.offerId && e.by === 'self'), 'B emitted self file-cancelled promptly', 3000)
+    assert.equal(b.swarmStatus().some(s => s.sha256 === sha256), false, 'leech swarm entry removed after cancel')
+    assert.equal((await fsp.readdir(b.dlDir)).some(n => n.endsWith('.part')), false, 'no .part left after cancel')
+
+    // 2. Peer file-cancel while pieces hang
+    const offers2 = []
+    const cancelled2 = []
+    b.events.on('file-offer', e => offers2.push(e))
+    b.events.on('file-cancelled', e => { if (e.direction === 'receive') cancelled2.push(e) })
+
+    const gate2 = gateSwarmPieces(b, a.peerId, () => 'hang')
+    const offer2 = await a.offerFile(srcFile, b.peerId, { swarm: true })
+    await waitFor(() => offers2.some(e => e.offerId === offer2.offerId), 'offer 2 reached B')
+    assert.equal(b.acceptFile(offer2.offerId), true)
+    await waitFor(() => b.swarmStatus().some(s => s.sha256 === sha256), 'B entered receiveSwarm 2')
+
+    assert.equal(a.cancelFile(offer2.offerId), true)
+    gate2.release()
+    await waitFor(() => cancelled2.some(e => e.offerId === offer2.offerId && e.by === 'peer'), 'B emitted peer file-cancelled promptly', 3000)
+
+    // 3. node.stop() while pieces hang
+    const offers3 = []
+    b.events.on('file-offer', e => offers3.push(e))
+    gateSwarmPieces(b, a.peerId, () => 'hang')
+    const offer3 = await a.offerFile(srcFile, b.peerId, { swarm: true })
+    await waitFor(() => offers3.some(e => e.offerId === offer3.offerId), 'offer 3 reached B')
+    assert.equal(b.acceptFile(offer3.offerId), true)
+    await waitFor(() => b.swarmStatus().some(s => s.sha256 === sha256), 'B entered receiveSwarm 3')
+
+    const stopResult = await Promise.race([b.stop().then(() => 'stopped'), delay(3000).then(() => 'timeout')])
+    assert.equal(stopResult, 'stopped', 'b.stop() must resolve promptly without hanging on receiveSwarm')
+})
+
+test('127.0.0.1: fetchSwarmPiece enforces read/idle deadline when seeder stalls after 1 byte', { timeout: 15000 }, async t => {
+    const ctx = await setupNodes(2, {
+        fileIdleTimeout: 300,
+        fileSwarmOptions: { pieceSize: PIECE_SIZE, tickMs: 50, noPeerTimeoutMs: 400, pieceTimeoutMs: 250 }
+    })
+    t.after(() => cleanup(ctx))
+    const [a, b] = ctx.nodes
+    const { buf, sha256 } = makePayload(FILE_SIZE, 59)
+    const srcFile = path.join(ctx.dir, 'stall-piece.bin')
+    await fsp.writeFile(srcFile, buf)
+
+    let abortedCount = 0
+    for (const conn of b.libp2p.getConnections()) {
+        if (conn.remotePeer.toString() !== a.peerId) continue
+        const origNewStream = conn.newStream.bind(conn)
+        conn.newStream = async (protocol, options) => {
+            const stream = await origNewStream(protocol, options)
+            if (protocol !== FILE_SWARM_PROTOCOL) return stream
+            let stall = false
+            const stallDone = Promise.withResolvers()
+            const origAbort = stream.abort.bind(stream)
+            stream.abort = err => {
+                abortedCount++
+                stallDone.resolve()
+                return origAbort(err)
+            }
+            const origSink = stream.sink.bind(stream)
+            stream.sink = async iterable => {
+                const chunks = []
+                for await (const c of iterable) chunks.push(toBuf(c))
+                const raw = Buffer.concat(chunks)
+                try {
+                    const req = JSON.parse(raw.toString('utf8').trim())
+                    if (req.op === 'piece') stall = true
+                } catch {}
+                return origSink([raw])
+            }
+            const origSource = stream.source
+            stream.source = (async function* () {
+                if (!stall) {
+                    yield* origSource
+                    return
+                }
+                const header = Buffer.from(JSON.stringify({ ok: true, index: 0, length: PIECE_SIZE }) + '\n')
+                yield Buffer.concat([header, Buffer.from([0x41])])
+                await stallDone.promise
+            })()
+            return stream
+        }
+    }
+
+    const fileId = await a.publishShelfFile(srcFile)
+    const row = (node, peerId) => node.shelf().items.find(i => i.peerId === peerId && i.id === fileId)
+    await waitFor(() => row(b, a.peerId)?.available, 'shelf listing reached B')
+
+    const failed = []
+    b.events.on('file-failed', e => { if (e.direction === 'receive') failed.push(e) })
+    assert.equal(b.downloadShelfFile(a.peerId, fileId), true)
+
+    await waitFor(() => abortedCount > 0, 'stalled piece stream was aborted by idle deadline', 4000)
+    await a.stop()
+    await waitFor(() => failed.length === 1, 'transfer failed cleanly once stalled streams were aborted', 4000)
+    assert.equal(b.swarmStatus().some(s => s.sha256 === sha256), false)
+})
+
+test('127.0.0.1: concurrent serveSwarm piece requests during receiveSwarm finalization never fail with EBADF', { timeout: 30000 }, async t => {
+    const ctx = await setupNodes(3)
+    t.after(() => cleanup(ctx))
+    const [a, b, c] = ctx.nodes
+    const { buf, sha256 } = makePayload(FILE_SIZE, 67)
+    const srcFile = path.join(ctx.dir, 'fh-race.bin')
+    await fsp.writeFile(srcFile, buf)
+
+    const fileId = await a.publishShelfFile(srcFile)
+    const row = (node, peerId) => node.shelf().items.find(i => i.peerId === peerId && i.id === fileId)
+    await waitFor(() => row(b, a.peerId)?.available, 'shelf listing reached B')
+
+    let bDone = false
+    b.events.on('file-done', e => { if (e.direction === 'receive') bDone = true })
+    assert.equal(b.downloadShelfFile(a.peerId, fileId), true)
+    await waitFor(() => (b.swarmStatus().find(s => s.sha256 === sha256)?.haveCount ?? 0) >= 1, 'B has at least 1 piece')
+
+    const [conn] = c.libp2p.getConnections().filter(cn => cn.remotePeer.toString() === b.peerId)
+    const unexpectedErrors = []
+    let idx = 0
+    while (!bDone) {
+        const pieceIdx = idx++ % 6
+        try {
+            const stream = await conn.newStream(FILE_SWARM_PROTOCOL)
+            await stream.sink([Buffer.from(JSON.stringify({ op: 'piece', sha256, index: pieceIdx }) + '\n')])
+            const chunks = []
+            for await (const chunk of stream.source) chunks.push(toBuf(chunk))
+            const raw = Buffer.concat(chunks)
+            const lf = raw.indexOf(10)
+            if (lf < 0) {
+                unexpectedErrors.push('missing-header')
+            } else {
+                const reply = JSON.parse(raw.subarray(0, lf).toString('utf8'))
+                if (!reply.ok && reply.reason !== 'busy' && reply.reason !== 'missing' && reply.reason !== 'not-found') {
+                    unexpectedErrors.push(`bad-reason:${reply.reason}`)
+                }
+            }
+        } catch (err) {
+            unexpectedErrors.push(err?.message ?? 'stream-error')
+        }
+    }
+    assert.deepEqual(unexpectedErrors, [], 'no EBADF or aborted piece replies during finalization')
+})
+
+test('127.0.0.1: pieceSize < 16384 is rejected from swarm mode', async t => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'asscrack-swarm-ps-'))
+    t.after(() => fsp.rm(dir, { recursive: true, force: true }))
+    const protocols = []
+    const events = new EventEmitter()
+    const ft = createFileTransfer({
+        libp2p: {
+            getConnections: () => [{
+                remotePeer: { toString: () => 'peer1' },
+                status: 'open',
+                newStream: async protocol => {
+                    protocols.push(protocol)
+                    throw new Error('stop')
+                }
+            }]
+        },
+        selfId: 'self',
+        events,
+        sendTo: () => true,
+        openPeers: () => ['peer1'],
+        peerNames: () => ({ peer1: 'P1' }),
+        downloadDir: dir,
+        fileSwarm: true,
+        isSwarmCapable: () => true
+    })
+    t.after(() => ft.stop())
+
+    const offerId = randomUUID()
+    ft.handleControl('peer1', {
+        type: 'file-offer',
+        offerId,
+        name: 'small-piece.bin',
+        size: 100000,
+        sha256: 'a'.repeat(64),
+        flow: 1,
+        swarm: 1,
+        pieceSize: 1
+    })
+    assert.equal(ft.acceptFile(offerId), true)
+    await waitFor(() => protocols.length > 0, 'acceptFile attempted stream open')
+    assert.equal(protocols.includes(FILE_SWARM_PROTOCOL), false, 'pieceSize < 16384 must not use FILE_SWARM_PROTOCOL')
+})
+
+test('127.0.0.1: handleSwarmStream enforces per-peer stream limit and aborts on stop()', { timeout: 20000 }, async t => {
+    const ctx = await setupNodes(2)
+    t.after(() => cleanup(ctx))
+    const [a, b] = ctx.nodes
+    const [conn] = b.libp2p.getConnections().filter(cn => cn.remotePeer.toString() === a.peerId)
+
+    const held = []
+    for (let i = 0; i < 8; i++) {
+        const s = await conn.newStream(FILE_SWARM_PROTOCOL)
+        held.push(s)
+    }
+
+    const extra = await conn.newStream(FILE_SWARM_PROTOCOL)
+    let extraRejected = false
+    try {
+        await extra.sink([Buffer.from(JSON.stringify({ op: 'manifest', sha256: 'a'.repeat(64) }) + '\n')])
+        const chunks = []
+        for await (const c of extra.source) chunks.push(toBuf(c))
+        if (chunks.length === 0) extraRejected = true
+    } catch {
+        extraRejected = true
+    }
+    assert.equal(extraRejected, true, '9th concurrent swarm stream from same peer must be aborted')
+
+    const stopResult = await Promise.race([a.stop().then(() => 'stopped'), delay(3000).then(() => 'timeout')])
+    assert.equal(stopResult, 'stopped', 'stop() must abort open swarm streams and resolve promptly')
+})
+
+test('127.0.0.1: swarms map evicts oldest seed entries past maxSwarms and noteSwarmSendProgress reports uploaded bytes', { timeout: 30000 }, async t => {
+    const ctx = await setupNodes(2, i => (i === 0 ? { fileSwarmOptions: { pieceSize: PIECE_SIZE, maxSwarms: 2 } } : {}))
+    t.after(() => cleanup(ctx))
+    const [a, b] = ctx.nodes
+
+    for (let i = 0; i < 3; i++) {
+        const { buf } = makePayload(FILE_SIZE, 80 + i)
+        const f = path.join(ctx.dir, `evict-${i}.bin`)
+        await fsp.writeFile(f, buf)
+        await a.publishShelfFile(f)
+    }
+    assert.ok(a.swarmStatus().length <= 2, `expected <= 2 swarm entries, got ${a.swarmStatus().length}`)
+
+    const { buf } = makePayload(FILE_SIZE, 99)
+    const sendFile = path.join(ctx.dir, 'progress-send.bin')
+    await fsp.writeFile(sendFile, buf)
+
+    const sendProgress = []
+    const sendDone = []
+    const offers = []
+    a.events.on('file-progress', e => { if (e.direction === 'send') sendProgress.push(e) })
+    a.events.on('file-done', e => { if (e.direction === 'send') sendDone.push(e) })
+    b.events.on('file-offer', e => offers.push(e))
+
+    const offer = await a.offerFile(sendFile, b.peerId, { swarm: true })
+    await waitFor(() => offers.some(e => e.offerId === offer.offerId), 'offer reached B')
+    assert.equal(b.acceptFile(offer.offerId), true)
+    await waitFor(() => sendDone.some(e => e.offerId === offer.offerId), 'sender completed')
+
+    const maxBytes = sendProgress.filter(e => e.offerId === offer.offerId).reduce((m, e) => Math.max(m, e.bytes), 0)
+    assert.equal(maxBytes, FILE_SIZE, 'noteSwarmSendProgress must report uploaded bytes instead of 0')
 })

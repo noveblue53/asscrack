@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 
@@ -57,8 +58,16 @@ export function createPartialStore({ dir, budget = PARTIAL_BUDGET, ttl = PARTIAL
 
     async function writeMeta(entry) {
         const { sha256, size, name, offerId, source, lastByteAt } = entry
-        await fsp.writeFile(file(entry.key, 'json'), JSON.stringify({ v: 1, sha256, size, name, offerId, lastByteAt,
-            ...(source ? { source } : {}) }), { mode: 0o600 })
+        const tempPath = path.join(dir, `.asscrack-resume-${entry.key}.${randomUUID()}.tmp`)
+        const payload = JSON.stringify({ v: 1, sha256, size, name, offerId, lastByteAt,
+            ...(source ? { source } : {}) })
+        try {
+            await fsp.writeFile(tempPath, payload, { mode: 0o600 })
+            await fsp.rename(tempPath, file(entry.key, 'json'))
+        } catch (err) {
+            await fsp.unlink(tempPath).catch(() => {})
+            throw err
+        }
     }
 
     async function readMeta(key, sha256, size) {
