@@ -1730,6 +1730,7 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
 
 
 #composer {
+  position: relative;
   display: flex;
   gap: 8px;
   flex: none;
@@ -1749,6 +1750,91 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
   height: 32px;
   padding: 0 18px;
   border-radius: 16px;
+}
+
+#emoji-picker-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.emoji-picker {
+  position: absolute;
+  bottom: 100%;
+  left: 8px;
+  margin-bottom: 6px;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(10, 45, 90, 0.22);
+}
+
+.emoji-picker[hidden] { display: none; }
+
+.emoji-option {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-option:hover {
+  background: #e9f5ff;
+  border-color: #b4d5f1;
+}
+
+#messages .btn-react {
+  padding: 0 5px;
+  font-size: 12px;
+  line-height: 16px;
+  border-radius: 8px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+#messages li:hover .btn-react,
+#messages li:focus-within .btn-react {
+  opacity: 1;
+}
+
+.reaction-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.reaction-bar[hidden] { display: none; }
+
+.reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid #b4d5f1;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.reaction-pill.mine {
+  border-color: #4f94d4;
+  background: #dff0ff;
+  font-weight: 600;
 }
 
 #statusbar {

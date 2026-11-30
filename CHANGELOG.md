@@ -17,6 +17,10 @@ Each result has one of these labels:
   - Added authenticated `POST /api/attachments` (10 MB cap, PNG/JPEG/WebP/GIF magic-byte validation, staged handoff to `node.postAttachment`) and `GET /api/attachments/:id/thumb` (verified image thumbnail serving) in `mobile-bridge.mjs` and `main.js`.
   - Added `<input id="photo-input" type="file" accept="image/*">` and `#photo-btn` in the mobile composer, client-side 10 MB guard, `sendAttachment`/`attachmentThumbUrl` in `transport.js`, and inline thumbnail rendering with full-screen modal fallback in `app.js`.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-bridge.test.mjs test/mobile-client.test.mjs` (`17` pass, `0` fail).
+- **P2P message reactions and compact emoji picker** (`src/network/reactions.mjs`, `src/network/node.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/reactions-ui.js`, `src/application/renderer.js`, `src/application/index.html`, `src/application/styles.css`, `test/reactions.test.mjs`):
+  - Added session-scoped `{ type: 'reaction', v: 1, msgId, emoji, on }` control messages with per-peer deduplication, max 20 unique emojis per message, and bounded emoji validation (<= 16 chars, no control characters).
+  - Added reaction pills under `.bubble-text`, a quick `+` reaction button on messages, and a compact composer emoji picker (`#emoji-picker-btn` / `#emoji-picker`).
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/reactions.test.mjs test/renderer-panels.test.mjs test/preload-bridge.test.mjs` (`29` pass, `0` fail).
 
 - **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.

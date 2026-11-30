@@ -297,6 +297,7 @@ function addMessage(from, text, time, own = false, id = null, peerId = null, cha
     groupWithPrevious(item);
     if (attachment) window.chatAttachments?.decorate(item, attachment, own);
     window.wordleUi?.decorateMessage?.(item, text);
+    window.reactionsUi?.decorateMessage?.(item);
     return item;
 }
 
@@ -321,6 +322,7 @@ function insertMessage(from, text, time, id = null, own = null, channelId = 'gen
     groupWithPrevious(nextContentRow(item));
     if (attachment) window.chatAttachments?.decorate(item, attachment, attachment.source === selfId);
     window.wordleUi?.decorateMessage?.(item, text);
+    window.reactionsUi?.decorateMessage?.(item);
     return item;
 }
 

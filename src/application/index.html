@@ -604,6 +604,8 @@
           </div>
           <input type="file" id="file-input" hidden>
           <button id="attach-file" type="button" aria-label="Attach file" title="Attach file"></button>
+          <button id="emoji-picker-btn" type="button" aria-label="Insert emoji" title="Insert emoji" aria-expanded="false">😊</button>
+          <div id="emoji-picker" class="emoji-picker" role="dialog" aria-label="Emoji picker" hidden></div>
           <!-- Enter sends. Shift+Enter starts a new line. -->
           <textarea id="message-input" rows="1" placeholder="Message #general" autocomplete="off" aria-label="Message"></textarea>
           <button id="send" type="button">Send</button>
@@ -1117,6 +1119,7 @@
   <script src="typing.js"></script>
   <script src="ready-check-ui.js"></script>
   <script src="polls-ui.js"></script>
+  <script src="reactions-ui.js"></script>
   <script src="wordle-ui.js"></script>
   <script src="music-ui.js"></script>
   <script src="music-viz-core.js"></script>
