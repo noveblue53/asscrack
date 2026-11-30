@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.14 (2026-11-30): Opt-in room jukebox, chat reactions/edits/pins/polls, voice soundboard, Wordle polish, and Mobile PWA parity
+
+Release 1.0.14 is the fourteenth update of 1.0.0. A 1.0.0 through 1.0.13 app gets it with the signed update
+(Settings, About ASSCRACK, Check now). Since 1.0.13, the app has these new items:
+
 - **Quick room polls** (`src/network/polls.mjs`, `src/network/node.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/polls-ui.js`, `src/application/polls.css`, `src/application/renderer.js`, `src/application/app-shell.js`, `test/polls.test.mjs`, `test/preload-bridge.test.mjs`):
   - Added `/poll Question | Option 1 | Option 2` (2 to 6 options, single-choice vote per `peerId` with vote replacement, and creator-only close) rendered in `#poll-bar` above the composer.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/polls.test.mjs test/ready-check.test.mjs test/preload-bridge.test.mjs` (`41` pass, `0` fail).
