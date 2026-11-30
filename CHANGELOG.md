@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Bounded, polling-rate-independent network map spring jiggle** (`src/application/nodemap.js`, `test/nodemap.test.mjs`):
+  - Replaced velocity-based neighbor tug impulses with displacement-scaled impulses (`moveDx * 2.2`, `moveDy * 2.2`), scaled bump pushes by `dt`, tightened spring constants (`SPRING_K = 160`, `DAMPING = 16`), added `clampSpeed` (`MAX_JIGGLE_SPEED = 110`, `MAX_RELEASE_SPEED = 70`), and softened drop release velocity (`0.12x`) so high-polling-rate mice keep connected neighbor jiggle subtle and bounded.
+  - Added a failing-first rapid high-rate `pointermove` test in `test/nodemap.test.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/nodemap.test.mjs` (`8` pass, `0` fail), `npm test` (`1561` tests: `1542` pass, `18` skipped, `1` parallel-load timing fail in `test/transfer-resume-restart.test.mjs` that passed `7/7` on re-run), and isolated Electron smoke start (`alive=True`, `0` stdout/stderr errors).
+
 ## 1.0.13 (2026-11-30): Real NYT Daily Wordle, Mobile PWA desktop-parity UI, network map avatars, and multi-PC UPnP
 
 Release 1.0.13 is the thirteenth update of 1.0.0. A 1.0.0 through 1.0.12 app gets it with the signed update
