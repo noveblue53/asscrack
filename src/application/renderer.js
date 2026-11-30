@@ -1014,8 +1014,7 @@ async function sendMessage() {
     }
     const wordle = !quote && window.wordleUi?.command(reply);
     if (wordle) {
-        sendBusy = true;
-        try { if (await wordle && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
+        if (await wordle && messageInput.value === reply) messageInput.value = '';
         return;
     }
     // Room music: /play <link>, /skip, /queue and /pause (music-ui.js). A reserved command never becomes a chat line.

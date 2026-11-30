@@ -24,6 +24,9 @@ test('wordle dictionary has valid unique 5-letter lowercase words', () => {
     }
     assert.equal(isValidWord('CRANE'), true);
     assert.equal(isValidWord('adieu'), true);
+    for (const w of ['words', 'games', 'trees', 'saved', 'lines', 'rooms']) {
+        assert.equal(isValidWord(w), true, w);
+    }
     assert.equal(isValidWord('zzzzz'), false);
     assert.equal(isValidWord('four'), false);
 });

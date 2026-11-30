@@ -106,3 +106,66 @@ test('wordle-ui opens via /wordle, accepts guesses, updates scoreboard, and shar
     f.window.wordleUi.reset();
     assert.equal(f.el('wordle-dialog').open, false);
 });
+
+test('wordle-ui /wordle share works through real renderer.js composer and Enter on buttons is not blocked', async () => {
+    const clock = createClock();
+    const tag = wordleRoomTag('room-ui-share', 'Game Night');
+    let f = null;
+    const sentMessages = [];
+
+    const wordle = createWordle({
+        roomTag: tag,
+        selfPlayerId: SELF,
+        selfName: () => 'Parker',
+        playerIdOf: p => p,
+        nameOf: p => p,
+        changed: view => f?.handlers.onWordle(view),
+        now: () => Date.UTC(2026, 10, 30, 12, 0, 0)
+    });
+
+    f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => wordle.state(),
+            guessWordle: async word => wordle.guess(word),
+            markWordleShared: async () => wordle.markShared(),
+            send: async text => {
+                sentMessages.push(text);
+                return { id: `m-${sentMessages.length}`, time: clock.now(), accepted: 1 };
+            }
+        }
+    });
+    await f.login('Parker');
+
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+
+    // Pressing Enter while focused on the Close button during play should not be prevented.
+    const closeEvt = new f.Event('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    f.el('wordle-close').dispatchEvent(closeEvt);
+    assert.equal(closeEvt.defaultPrevented, false);
+
+    // Solve the puzzle.
+    const answer = dailyWord(tag, '2026-11-30');
+    for (const ch of answer) f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(f.window.wordleUi.view().status, 'won');
+
+    // Pressing Enter after finish should not be prevented either.
+    const postFinishEvt = new f.Event('keydown', { key: 'Enter', cancelable: true });
+    f.document.dispatchEvent(postFinishEvt);
+    assert.equal(postFinishEvt.defaultPrevented, false);
+
+    // Close dialog and run /wordle share through the real renderer.js composer.
+    f.el('wordle-close').click();
+    f.el('message-input').value = '/wordle share';
+    f.el('send').click();
+    await settle();
+
+    assert.equal(sentMessages.length, 1);
+    assert.match(sentMessages[0], /^Wordle 2026-11-30 1\/6\n/);
+    assert.equal(f.el('message-input').value, '');
+    assert.equal(wordle.state().shared, true);
+});

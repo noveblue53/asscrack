@@ -257,25 +257,29 @@
     }
 
     async function share() {
-        if (!view) await refresh();
-        if (!view || view.status === 'playing' || !view.shareText) {
-            await open();
-            setDialogStatus("Finish today's puzzle first.");
-            return false;
-        }
-        if (view.shared) {
-            setDialogStatus('Already shared today.');
-            return false;
-        }
-        const sent = await window.roomChat?.postText?.(view.shareText);
-        if (!sent) return false;
+        if (busy) return false;
+        busy = true;
         try {
+            if (!view) await refresh();
+            if (!view || view.status === 'playing' || !view.shareText) {
+                await open();
+                setDialogStatus("Finish today's puzzle first.");
+                return false;
+            }
+            if (view.shared) {
+                setDialogStatus('Already shared today.');
+                return false;
+            }
+            const sent = await window.roomChat?.postText?.(view.shareText);
+            if (!sent) return false;
             apply(await api.markWordleShared());
             setDialogStatus('Shared to chat.');
             return true;
         } catch (err) {
             setDialogStatus(errorText(err));
             return false;
+        } finally {
+            busy = false;
         }
     }
 
@@ -318,6 +322,8 @@
 
     document.addEventListener('keydown', event => {
         if (!dialog.open || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!view || view.status !== 'playing' || busy) return;
+        if (event.key === 'Enter' && event.target?.tagName === 'BUTTON' && !event.target.classList?.contains?.('wordle-key')) return;
         if (event.key === 'Enter' || event.key === 'Backspace' || /^[a-zA-Z]$/.test(event.key)) {
             event.preventDefault();
             handleKey(event.key);
