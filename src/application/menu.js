@@ -100,7 +100,6 @@
                 if (target === 'viewer') return imageActions(info);
                 const ownEdit = info.ownEditable ? ['edit-message', 'delete-message'] : [];
                 if (target === 'image' && info.image) {
-                if (target === 'image' && info.image) {
                     return [...imageActions(info), 'view-image', ...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...ownEdit, ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
                 }
                 return [...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...ownEdit, ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.image ? ['view-image', ...imageActions(info)] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
