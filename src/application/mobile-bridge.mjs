@@ -164,23 +164,26 @@ function formatHost(host) {
  */
 export function waitForWindowReload(win, timeoutMs = 10_000) {
     return new Promise(resolve => {
+        const contents = win.webContents;
         let settled = false;
         let timer = null;
         const finish = () => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            win.webContents.off?.('did-finish-load', finish);
-            win.webContents.off?.('did-fail-load', finish);
-            win.off?.('closed', finish);
+            if (!contents.isDestroyed?.()) {
+                contents.off?.('did-finish-load', finish);
+                contents.off?.('did-fail-load', finish);
+            }
+            if (!win.isDestroyed?.()) win.off?.('closed', finish);
             resolve();
         };
         timer = setTimeout(finish, timeoutMs);
         timer.unref?.();
-        win.webContents.once('did-finish-load', finish);
-        win.webContents.once('did-fail-load', finish);
+        contents.once('did-finish-load', finish);
+        contents.once('did-fail-load', finish);
         win.once('closed', finish);
-        win.webContents.reload();
+        contents.reload();
     });
 }
 

@@ -54,7 +54,7 @@ export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen,
             ready = true;
             roomMessage('asscrack:voice-monitor-active', true);
         });
-        win.once('ready-to-show', () => { if (monitor === win) win.show(); });
+        win.once('ready-to-show', () => { if (monitor === win && !win.isDestroyed()) win.show(); });
         win.on('close', () => {
             try {
                 writeFileSync(file + '.' + process.pid + '.tmp', JSON.stringify(win.getNormalBounds()));
@@ -73,7 +73,9 @@ export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen,
         });
     }
     function update(event, view) {
-        if (ready && from(event, room, roomPage)) monitor.webContents.send('asscrack:voice-monitor-state', view);
+        if (ready && monitor && !monitor.isDestroyed() && !monitor.webContents.isDestroyed() && from(event, room, roomPage)) {
+            monitor.webContents.send('asscrack:voice-monitor-state', view);
+        }
     }
     function mute(event, value) {
         if (from(event, monitor, monitorPage) && participating() && typeof value === 'boolean') roomMessage('asscrack:voice-monitor-mute', value);
@@ -87,7 +89,7 @@ export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen,
     }
     function dismiss() {
         returnToRoom = false;
-        monitor?.close();
+        if (monitor && !monitor.isDestroyed()) monitor.close();
     }
     const handlers = {
         'asscrack:voice-monitor-open': open, 'asscrack:voice-monitor-publish': update,

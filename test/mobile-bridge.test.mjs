@@ -441,6 +441,23 @@ test('waitForWindowReload resolves and cleans listeners on load, fail, closed, a
     assert.equal(w4.webContents.listenerCount('did-finish-load'), 0);
     assert.equal(w4.webContents.listenerCount('did-fail-load'), 0);
     assert.equal(w4.listenerCount('closed'), 0);
+
+    let destroyed = false;
+    const contents5 = new EventEmitter();
+    contents5.isDestroyed = () => destroyed;
+    contents5.reload = () => setImmediate(() => {
+        destroyed = true;
+        w5.emit('closed');
+    });
+    const w5 = new EventEmitter();
+    Object.defineProperty(w5, 'webContents', {
+        get() {
+            if (destroyed) throw new TypeError('Object has been destroyed');
+            return contents5;
+        }
+    });
+    w5.isDestroyed = () => destroyed;
+    await waitForWindowReload(w5, 200);
 });
 
 test('mobile bridge: serves GET /logo.svg from staticDir with image/svg+xml', { timeout: 5000 }, async () => {
