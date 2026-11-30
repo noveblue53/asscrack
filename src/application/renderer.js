@@ -1015,6 +1015,12 @@ async function sendMessage() {
         try { if (await ready && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
         return;
     }
+    const poll = !quote && window.pollsUi?.command(reply);
+    if (poll) {
+        sendBusy = true;
+        try { if (await poll && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
+        return;
+    }
     const wordle = !quote && window.wordleUi?.command(reply);
     if (wordle) {
         if (await wordle && messageInput.value === reply) messageInput.value = '';

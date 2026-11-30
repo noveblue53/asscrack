@@ -7,6 +7,7 @@ import { createDiagRequests } from './diag-requests.mjs'
 import { createWhispers } from './whispers.mjs'
 import { createTyping } from './typing.mjs'
 import { createReadyCheck } from './ready-check.mjs'
+import { createPolls } from './polls.mjs'
 import { createWordle, wordleRoomTag } from './wordle.mjs'
 import { createUpdateSpread } from './update-spread.mjs'
 import { createAvatarLines } from './avatar.mjs'
@@ -324,6 +325,13 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         changed: view => events.emit('ready', view)
     })
     events.on('peer-left', ({ peerId, left }) => ready.left(peerId, left))
+    const polls = createPolls({
+        selfId, peers: () => [...sessions.keys()], allow: roomRateLimit(30, 240),
+        send: (peerId, line) => sessions.get(peerId)?.send(JSON.stringify(line)) === true,
+        broadcast: line => [...sessions.values()].filter(s => s.send(JSON.stringify(line))).length,
+        changed: view => events.emit('polls', view)
+    })
+    events.on('peer-left', ({ peerId, left }) => polls.left(peerId, left))
     const wordle = createWordle({
         roomTag: wordleRoomTag(key ? roomKey : null, room),
         selfPlayerId: membership ? membership.id : selfId,
@@ -1391,6 +1399,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                     else if (control.type === 'topic' && sessions.get(peerId) === session) topic.handle(peerId, control)
                     else if (control.type === 'history' && sessions.get(peerId) === session) handleHistory(peerId, control)
                     else if (control.type === 'ready' && sessions.get(peerId) === session) ready.handle(peerId, control)
+                    else if (control.type === 'poll' && sessions.get(peerId) === session) polls.handle(peerId, control)
                     else if (control.type === 'wordle' && sessions.get(peerId) === session) wordle.handle(peerId, control)
                     else if (control.type === 'music' && sessions.get(peerId) === session) music.handle(peerId, control)
                     else if ((control.type === 'app-version' || control.type === 'update-manifest') && sessions.get(peerId) === session) updateSpread.handle(peerId, session, control)
@@ -1609,6 +1618,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         // M4: the host sends its current roster on a new session.
         if (election.isHost() && voiceRelay.receivers().length > 0) session.send(rosterLine())
         ready.opened(peerId)
+        polls.opened(peerId)
         wordle.opened(peerId)
         music.opened(peerId)
         screen.opened(peerId)
@@ -3087,6 +3097,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         attachmentSourceOnline: attachments.sourceOnline,
         sendRecord,
         readyCheck: ready.state, openReady: ready.open, voteReady: ready.vote, closeReady: ready.close, resetReady: ready.reset,
+        pollsState: polls.state, openPoll: polls.open, votePoll: polls.vote, closePoll: polls.close, resetPolls: polls.reset,
         wordleState: wordle.state, wordleSync: wordle.sync, wordleGuess: wordle.guess, wordleMarkShared: wordle.markShared,
         setTyping: active => { if (!stopped && !selfIdle && typeof active === 'boolean') typing.edited(active) },
         // Returns the number of sessions that accepted the line.
@@ -3236,6 +3247,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             whispers.stop()
             typing.stop()
             ready.stop()
+            polls.stop()
             wordle.stop()
             music.close()
             clearTimeout(upnpRenewTimer)

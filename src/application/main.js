@@ -1396,6 +1396,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
+    onLive('polls', data => sendToWindow('asscrack:polls', data));
     onLive('wordle', data => {
         const wv = withWordleAvatars(data);
         sendToWindow('asscrack:wordle', wv);
@@ -2463,6 +2464,21 @@ handleRoomIpc('asscrack:ready-close', (_event, id) => {
     return node.closeReady(id);
 });
 
+// Room polls.
+handleRoomIpc('asscrack:polls-state', () => node?.pollsState() ?? null);
+handleRoomIpc('asscrack:poll-open', (_event, question, options) => {
+    if (!node) throw new Error('Not logged in');
+    return node.openPoll(typeof question === 'string' ? question : '', Array.isArray(options) ? options : []);
+});
+handleRoomIpc('asscrack:poll-vote', (_event, id, option) => {
+    if (!node) throw new Error('Not logged in');
+    return node.votePoll(id, option);
+});
+handleRoomIpc('asscrack:poll-close', (_event, id) => {
+    if (!node) throw new Error('Not logged in');
+    return node.closePoll(id);
+});
+
 function withWordleAvatars(view) {
     if (!view || typeof view !== 'object') return view;
     const av = avatars.view();
@@ -2836,6 +2852,7 @@ function leaveRoom() {
     // the profile, not to the room. Its in-memory state (the node store and the window rows) ends with the node
     // and the reload. The files stay in the scratch folder, and the next room of this run uses the same folder.
     try { current.resetReady?.(); } catch (err) { writeLog('WARN', `Ready check reset: ${err?.message ?? err}`); }
+    try { current.resetPolls?.(); } catch (err) { writeLog('WARN', `Polls reset: ${err?.message ?? err}`); }
     // Room music: the music of the room ends with the room. No URL, local key or folder ID stays.
     try { current.music?.reset(); } catch (err) { writeLog('WARN', `Music reset: ${err?.message ?? err}`); }
     music.reset();

@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Quick room polls** (`src/network/polls.mjs`, `src/network/node.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/polls-ui.js`, `src/application/polls.css`, `src/application/renderer.js`, `src/application/app-shell.js`, `test/polls.test.mjs`, `test/preload-bridge.test.mjs`):
+  - Added `/poll Question | Option 1 | Option 2` (2 to 6 options, single-choice vote per `peerId` with vote replacement, and creator-only close) rendered in `#poll-bar` above the composer.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/polls.test.mjs test/ready-check.test.mjs test/preload-bridge.test.mjs` (`41` pass, `0` fail).
+
 - **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs test/voice-gate.test.mjs test/preload-bridge.test.mjs` (`36` pass, `0` fail).
