@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.15 (2026-11-30): Desktop UI simplification, polish, soundboard fix, and mobile message indicator
+
+Release 1.0.15 is the fifteenth update of 1.0.0.
+
 - **Desktop UI simplification** (`src/application/index.html`, `src/application/styles.css`, `src/application/desktop-controls.css`, `src/application/voice-panel.css`, `src/application/themes.css`, `src/application/transcript-notes.css`):
   - Tucked advanced login fields (`Public address`, `Open port (UPnP)`, `Save room`, `Keep history`, `Copy device ID`) into a collapsible `More options` disclosure.
   - Compacted the buddy sidebar `#voice-controls` dock into a 2-column grid with a gear-icon `Audio` settings button.

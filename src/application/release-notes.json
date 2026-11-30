@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.15",
+    "date": "2026-11-30",
+    "notes": [
+      "- Simpler desktop UI: tucked advanced login options and device-ID invites into collapsible sections, arranged sidebar voice controls into a 2-column grid with a gear-icon Audio button, grouped the Room menu (removing the duplicate Wordle button and pinning Leave room to the bottom), centered Voice settings to fit 800x600 without scrolling, and compacted the Send again button.",
+      "- Desktop UI polish: tighter message reaction spacing, upgraded searchable 7-tab emoji picker, custom titlebars on popout windows, and a nested Settings menu.",
+      "- Soundboard sidebar fix: controls and clip grids stay inside narrow sidebars without overflow.",
+      "- Mobile message indicator: messages sent through the mobile bridge show a compact mobile tag."
+    ]
+  },
+  {
     "version": "1.0.14",
     "date": "2026-11-30",
     "notes": [
