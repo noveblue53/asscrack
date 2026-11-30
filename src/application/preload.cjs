@@ -253,6 +253,10 @@ contextBridge.exposeInMainWorld('asscrack', {
     voteReady: (id, vote) => ipcRenderer.invoke('asscrack:ready-vote', String(id), String(vote)),
     closeReady: id => ipcRenderer.invoke('asscrack:ready-close', String(id)),
     onReady: listen('asscrack:ready'),
+    getWordle: () => ipcRenderer.invoke('asscrack:wordle-state'),
+    guessWordle: word => ipcRenderer.invoke('asscrack:wordle-guess', String(word ?? '')),
+    markWordleShared: () => ipcRenderer.invoke('asscrack:wordle-shared'),
+    onWordle: listen('asscrack:wordle'),
     // Room music (music.js, music-ui.js). The window gives a link text or an ID; the main process keeps each path.
     getMusic: () => ipcRenderer.invoke('asscrack:music-state'),
     onMusic: listen('asscrack:music'),

@@ -138,6 +138,7 @@
             // The main process stops the node and then reloads the window. The ready check view (P9A) ends now.
             if (await api.leaveRoom()) {
                 window.readyCheckUi?.reset();
+                window.wordleUi?.reset();
                 return;
             }
             byId('leave-status').textContent = 'Couldn\'t leave the room.';

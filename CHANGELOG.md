@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Daily Wordle with room scoreboard and streaks** (`src/network/wordle-words.mjs`, `src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/wordle-ui.js`, `src/application/wordle.css`):
+  - Added a deterministic daily 5-letter puzzle per room and UTC day, private local board, streak tracking, and P2P scoreboard sync across connected peers and late joiners.
+  - Added the interactive Wordle dialog (`Room -> Wordle` and `/wordle`) with on-screen and physical keyboard input, `/wordle share` and `Share to chat`, `Copy grid`, and per-room persistence in `wordle.json`.
+  - Added tests in `test/wordle.test.mjs`, `test/wordle-node.test.mjs`, `test/wordle-ui.test.mjs`, and `test/preload-bridge.test.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): targeted Wordle and preload tests (`28` pass, `0` fail), `npm test` (`1539` tests: `1519` pass, `18` skipped, `2` timing failures in `room-membership.test.mjs` and `voice-sharded-relay.test.mjs` that passed `8/8` on re-run), and one fresh-profile Electron smoke start (`0` errors).
+
 ## 1.0.12 (2026-11-30): Security, reliability, mobile QR, and Windows 10 build hardening
 
 Release 1.0.12 is the twelfth update of 1.0.0. A 1.0.0 through 1.0.11 app gets it with the signed update

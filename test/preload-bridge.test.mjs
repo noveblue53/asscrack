@@ -211,6 +211,24 @@ test('the ready check calls send the text, the check ID and the vote as text, an
     assert.deepEqual(JSON.parse(JSON.stringify(got)), [{ checks: [] }]);
 });
 
+test('the wordle calls send the guess as text, and onWordle gives the view', () => {
+    const b = loadBridge();
+    b.api.getWordle();
+    b.api.guessWordle('crane');
+    b.api.guessWordle();
+    b.api.markWordleShared();
+    assert.deepEqual(b.invoked, [
+        ['asscrack:wordle-state'],
+        ['asscrack:wordle-guess', 'crane'],
+        ['asscrack:wordle-guess', ''],
+        ['asscrack:wordle-shared']
+    ]);
+    const got = [];
+    b.api.onWordle(view => got.push(view));
+    b.emit('asscrack:wordle', { day: '2026-11-30' });
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), [{ day: '2026-11-30' }]);
+});
+
 // G5: the calls of the Windows app shell. The window gives no path and no room ID: the main process has them.
 test('the G5 calls send their IPC channel with no path, and the alias call sends at most 64 IDs as text', () => {
     const b = loadBridge();

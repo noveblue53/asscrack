@@ -1012,6 +1012,12 @@ async function sendMessage() {
         try { if (await ready && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
         return;
     }
+    const wordle = !quote && window.wordleUi?.command(reply);
+    if (wordle) {
+        sendBusy = true;
+        try { if (await wordle && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
+        return;
+    }
     // Room music: /play <link>, /skip, /queue and /pause (music-ui.js). A reserved command never becomes a chat line.
     if (window.musicCore?.isCommand(reply)) {
         if (!window.musicUi) {
@@ -1038,6 +1044,19 @@ async function sendMessage() {
         return;
     }
     const text = window.quoteCore.compose(quote, reply);
+    const posted = await postText(text, channelId);
+    if (!posted) return;
+    // A change of the draft while the send ran stays.
+    const visible = !window.roomChannels || window.roomChannels.isViewing(channelId);
+    if (visible) {
+        if (messageInput.value === reply) messageInput.value = '';
+        if (pendingQuote === quote) setQuote(null);
+    } else window.roomChannels.sent(channelId, reply, quote);
+    return true;
+}
+
+async function postText(text, channelId = window.roomChannels?.active() ?? 'general') {
+    if (sendBusy) return false;
     sendBusy = true;
     // Saved rooms (milestone 6): send returns the record { id, from, text, time, accepted }.
     let record;
@@ -1045,16 +1064,11 @@ async function sendMessage() {
         record = channelId === 'general' ? await window.asscrack.send(text) : await window.asscrack.send(text, channelId);
     } catch (err) {
         showStatusError(`Not sent: ${errorText(err)}`);
-        return;
+        return false;
     } finally {
         sendBusy = false;
     }
-    // A change of the draft while the send ran stays.
     const visible = !window.roomChannels || window.roomChannels.isViewing(channelId);
-    if (visible) {
-        if (messageInput.value === reply) messageInput.value = '';
-        if (pendingQuote === quote) setQuote(null);
-    } else window.roomChannels.sent(channelId, reply, quote);
     // An own send goes to the newest line on purpose.
     // Saved rooms (milestone 6): retain the local archive acknowledgement for Message details.
     if (record?.saved === true && record?.id) savedMessageIds.add(String(record.id));
@@ -1067,6 +1081,7 @@ async function sendMessage() {
     }
     return true;
 }
+window.roomChat = { postText };
 
 // Gap D1: Enter and the Send button. The message box always belongs to the room.
 // - No file draft: sendMessage.
@@ -1080,8 +1095,8 @@ async function sendMessage() {
 async function submitComposer() {
     const reply = messageInput.value;
     if (reply.trim()) window.composerKeys?.remember(reply);
-    // A music command is never the caption of a file (music-core.js isCommand).
-    if (!pendingFile || window.musicCore?.isCommand(reply)) return sendMessage();
+    // A music or Wordle command is never the caption of a file.
+    if (!pendingFile || window.musicCore?.isCommand(reply) || window.wordleUi?.isCommand?.(reply)) return sendMessage();
     if (fileRecipient.value === 'room') {
         if (isMediaFile(pendingFile)) return sendFile();
         const channelId = window.roomChannels?.active() ?? 'general';
