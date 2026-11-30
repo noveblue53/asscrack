@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
     MAX_SOUNDBOARD_SLOTS,
     MAX_CLIP_BYTES,
@@ -102,4 +104,15 @@ test('2 s per-clip cooldown enforces per-clip wait without blocking other clips'
 
     clock += 1;
     assert.equal(sb.trigger('a', { inVoice: true, muted: false }).ok, true);
+});
+
+test('soundboard CSS wraps header controls and prevents panel overflow', () => {
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'application', 'voice-panel.css'), 'utf8');
+    const panelBlock = /#soundboard-panel\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    const headBlock = /#soundboard-panel\s+\.sb-head\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    const listBlock = /#soundboard-list\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+
+    assert.match(panelBlock, /overflow:\s*hidden\s*;/);
+    assert.match(headBlock, /flex-wrap:\s*wrap\s*;/);
+    assert.match(listBlock, /minmax\(\s*min\(\s*110px\s*,\s*100%\s*\)\s*,\s*1fr\s*\)/);
 });

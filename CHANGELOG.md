@@ -9,6 +9,9 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Soundboard sidebar layout fix** (`src/application/voice-panel.css`, `test/soundboard.test.mjs`):
+  - Wrapped `#soundboard-panel .sb-head` controls, clipped overflow on `#soundboard-panel`, and constrained `#soundboard-list` grid columns with `minmax(min(110px, 100%), 1fr)` so the `Close` button and clip rows stay inside narrow sidebars.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs` (`7` pass, `0` fail); `npm test` (`1587` pass, `0` fail, `18` skipped); one Electron app start with fresh `--profile` and fake `APPDATA` (`0` errors).
 - **Mobile bridge message indicator** (`src/network/history.mjs`, `src/network/node.mjs`, `src/network/attachment.mjs`, `src/application/room-archive.mjs`, `src/application/saved-rooms.mjs`, `src/application/main.js`, `src/application/renderer.js`, `src/application/saved-rooms-ui.js`, `src/application/styles.css`, `src/mobile/app.js`, `src/mobile/styles.css`, `test/mobile-via.test.mjs`):
   - Added an optional `via: 'mobile'` field on messages sent through the mobile bridge (`sendMessage`, `sendAttachment`, `shareWordle`), preserved in P2P chat/history replay and persisted in `message_state.via`.
   - Rendered a compact `mobile` tag next to the timestamp on desktop and mobile messages sent via the mobile bridge while keeping desktop messages unmarked.
