@@ -1396,6 +1396,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
+    onLive('reaction', data => sendToWindow('asscrack:reaction', data));
     onLive('wordle', data => {
         const wv = withWordleAvatars(data);
         sendToWindow('asscrack:wordle', wv);
@@ -2462,6 +2463,11 @@ handleRoomIpc('asscrack:ready-close', (_event, id) => {
     if (!node) throw new Error('Not logged in');
     return node.closeReady(id);
 });
+handleRoomIpc('asscrack:reaction-state', () => node?.reactionState() ?? {});
+handleRoomIpc('asscrack:reaction-toggle', (_event, msgId, emoji) => {
+    if (!node) throw new Error('Not logged in');
+    return node.toggleReaction(typeof msgId === 'string' ? msgId : '', typeof emoji === 'string' ? emoji : '');
+});
 
 function withWordleAvatars(view) {
     if (!view || typeof view !== 'object') return view;
@@ -2836,6 +2842,7 @@ function leaveRoom() {
     // the profile, not to the room. Its in-memory state (the node store and the window rows) ends with the node
     // and the reload. The files stay in the scratch folder, and the next room of this run uses the same folder.
     try { current.resetReady?.(); } catch (err) { writeLog('WARN', `Ready check reset: ${err?.message ?? err}`); }
+    try { current.resetReactions?.(); } catch (err) { writeLog('WARN', `Reactions reset: ${err?.message ?? err}`); }
     // Room music: the music of the room ends with the room. No URL, local key or folder ID stays.
     try { current.music?.reset(); } catch (err) { writeLog('WARN', `Music reset: ${err?.message ?? err}`); }
     music.reset();
