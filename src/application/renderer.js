@@ -2083,9 +2083,9 @@ function startEditMessage(row) {
             textSpan.hidden = false;
         }
     };
-    input.addEventListener('keydown', e => {
-        if (e.key === 'Enter') { e.preventDefault(); commit(); }
-        else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); commit(); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
     });
     input.addEventListener('blur', cancel);
     return true;
