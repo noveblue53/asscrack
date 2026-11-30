@@ -6,7 +6,7 @@
 // - The journal gets the kind of each music event, never a title, a link, an ID or a path.
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { parseYouTubeLink } from '../network/music.mjs';
+import { parseMusicInput } from '../network/music.mjs';
 import { AUDIO_TYPES, audioType, createMusicMedia, listFolder } from './music-media.mjs';
 import { createYouTubeSource } from './music-source.mjs';
 import * as musicSettings from './music-settings.mjs';
@@ -78,9 +78,24 @@ export function attachMusic({ handle, on, getNode, getWindow = () => null, dialo
     control('asscrack:music-state', () => getNode()?.music?.state() ?? null);
 
     control('asscrack:music-add', async (_event, text) => {
-        const parsed = parseYouTubeLink(String(text ?? ''));
+        const parsed = parseMusicInput(String(text ?? ''));
         if (parsed.error) return { ok: false, kind: parsed.error };
-        const result = await node().add(parsed);
+        let request = parsed;
+        if (parsed.query || parsed.spotify) {
+            const m = node();
+            if (m.state?.()?.inVoice === false) throw Object.assign(new Error('Join voice first.'), { user: true });
+            try {
+                request = parsed.spotify
+                    ? await youtube.resolveSpotify(parsed.spotify)
+                    : await youtube.search(parsed.query);
+            } catch (err) {
+                const kind = ['not-found', 'refused', 'unavailable', 'link', 'spotify'].includes(err?.kind)
+                    ? err.kind : 'unavailable';
+                if (KINDS.includes(kind)) journal('music', { event: 'error', source: 'youtube', kind });
+                return { ok: false, kind };
+            }
+        }
+        const result = await node().add(request);
         if (result?.ok === false && KINDS.includes(result.kind)) journal('music', { event: 'error', source: 'youtube', kind: result.kind });
         return result;
     });

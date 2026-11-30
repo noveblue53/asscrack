@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Plaintext YouTube search and Spotify track translation for room music** (`src/network/music.mjs`, `src/application/music-source.mjs`, `src/application/music-ipc.mjs`, `src/application/music-core.js`, `src/application/music-ui.js`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-source.test.mjs`, `test/music-core.test.mjs`):
+  - Added `parseMusicInput` and `SPOTIFY_ID` in `music.mjs` so `/play <query>` and `#music-link` accept plaintext search queries and `open.spotify.com` / `play.spotify.com` / `spotify:track:` links while keeping `parseYouTubeLink` and the peer wire protocol unchanged (only validated YouTube video/playlist IDs go to `node().add()`).
+  - Added `search` and `resolveSpotify` (plus `parseSpotifyHtml` for `__NEXT_DATA__`, `<title>`, `og:title`/`og:description`, and oEmbed fallback) in `music-source.mjs`, resolving Spotify tracks via YouTube Music song search with duration matching and falling back to `<title> <artist> official audio` video search.
+  - Wired `asscrack:music-add` in `music-ipc.mjs` with out-of-voice fast-fail and `'not-found'` / `'spotify'` status notices in `music-core.js` and `music-ui.js`.
+  - Verified (`127.0.0.1` / `this PC`): targeted music tests (`54` pass, `0` fail), `npm test` (`1565` tests: `1545` pass, `18` skipped, `2` parallel-load timeouts in `diag-screen.test.mjs` and `upnp.test.mjs` that passed on isolated re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 ## 1.0.13 (2026-11-30): Real NYT Daily Wordle, Mobile PWA desktop-parity UI, network map avatars, and multi-PC UPnP
 
 Release 1.0.13 is the thirteenth update of 1.0.0. A 1.0.0 through 1.0.12 app gets it with the signed update

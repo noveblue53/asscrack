@@ -46,10 +46,17 @@ export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 // MU-6: playlists (PL), album playlists (OLAK5uy_) and the upload lists of a channel (UU). No mixes (RD): a mix has no
 // end and its items change for each person.
 export const LIST_ID = /^(?:PL|OLAK5uy_|UU)[A-Za-z0-9_-]{10,62}$/
+export const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/
 const ITEM_ID = /^[0-9a-f]{16}$/
 const PEER_ID = /^[A-Za-z0-9]{1,128}$/
 const CONTROL = new RegExp('[\u0000-\u001f\u007f-\u009f' + String.fromCharCode(0x2028, 0x2029) + ']', 'gu')
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'])
+const SPOTIFY_HOSTS = new Set(['open.spotify.com', 'play.spotify.com'])
+const MAX_QUERY = 200
+const BARE_MUSIC_HOST = /^(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:open|play)\.spotify\.com)(?:\/|$)/i
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
+const SPOTIFY_URI = /^spotify:([a-z]+):([^\s?#]+)/i
+const SPOTIFY_UNSUPPORTED = new Set(['album', 'playlist', 'artist', 'episode', 'show'])
 
 // A link from the window: { video } or { list }, or { error: 'mix' | 'link' }. A link with a video and a list gives the
 // video (the link of one video in a playlist). Only the IDs leave this function.
@@ -73,6 +80,35 @@ export function parseYouTubeLink(text) {
     const list = url.searchParams.get('list')
     if (typeof list === 'string' && /^RD/.test(list)) return { error: 'mix' }
     return typeof list === 'string' && LIST_ID.test(list) ? { list } : { error: 'link' }
+}
+
+// Input from the window: { video }, { list }, { spotify }, { query }, or { error: 'mix' | 'spotify' | 'link' }.
+export function parseMusicInput(text) {
+    if (typeof text !== 'string') return { error: 'link' }
+    const value = text.trim()
+    if (!value || value.length > MUSIC_LIMITS.link) return { error: 'link' }
+    const uri = SPOTIFY_URI.exec(value)
+    if (uri) {
+        const type = uri[1].toLowerCase()
+        if (type === 'track') return SPOTIFY_ID.test(uri[2]) ? { spotify: uri[2] } : { error: 'link' }
+        return { error: 'spotify' }
+    }
+    if (URL_SCHEME.test(value) || BARE_MUSIC_HOST.test(value)) {
+        const yt = parseYouTubeLink(value)
+        if (yt.error !== 'link') return yt
+        let url
+        try { url = new URL(URL_SCHEME.test(value) ? value : `https://${value}`) } catch { return { error: 'link' } }
+        if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.port) return { error: 'link' }
+        if (!SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) return { error: 'link' }
+        const parts = url.pathname.split('/').filter(Boolean)
+        if (parts[0] && /^intl-[a-z0-9-]+$/i.test(parts[0])) parts.shift()
+        if (parts[0] === 'track' && parts.length === 2 && SPOTIFY_ID.test(parts[1])) return { spotify: parts[1] }
+        if (SPOTIFY_UNSUPPORTED.has(parts[0])) return { error: 'spotify' }
+        return { error: 'link' }
+    }
+    const cleaned = value.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim()
+    const query = [...cleaned].slice(0, MAX_QUERY).join('')
+    return query ? { query } : { error: 'link' }
 }
 
 // A title from YouTube, a file name or a peer: no hidden or control characters, trimmed, at most TITLE_MAX code points.

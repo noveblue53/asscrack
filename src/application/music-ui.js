@@ -197,10 +197,11 @@
         }
     }
 
-    // A YouTube link of the add field or of /play. Gives true when the add went to the DJ (or this node resolved it).
+    // A YouTube/Spotify link or search query of the add field or of /play. Gives true when the add went to the DJ (or this node resolved it).
     async function addLink(text) {
         const value = String(text ?? '').trim();
-        if (!value) { setStatus('Paste a YouTube link.'); return false; }
+        if (!value) { setStatus('Enter a link or search term.'); return false; }
+        setStatus('Searching…');
         const result = await run(() => api.musicAdd(value));
         if (!result) return false;
         if (result.ok === false) {

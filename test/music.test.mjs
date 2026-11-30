@@ -3,7 +3,7 @@
 // modules. The results are not LAN results.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRoomMusic, parseMusicLine, parseYouTubeLink, musicTitle, MUSIC_LIMITS } from '../src/network/music.mjs'
+import { createRoomMusic, parseMusicInput, parseMusicLine, parseYouTubeLink, musicTitle, MUSIC_LIMITS } from '../src/network/music.mjs'
 
 const V1 = 'dQw4w9WgXcQ'
 const V2 = 'aqz-KE-bpKQ'
@@ -90,6 +90,43 @@ test('link parser: other hosts, mixes, bad IDs, credentials and long text are re
     }
     assert.deepEqual(parseYouTubeLink(`https://www.youtube.com/watch?list=RD${V1}`), { error: 'mix' })
     assert.deepEqual(parseYouTubeLink('https://www.youtube.com/playlist?list=RDCLAK5uy_abcdefghijklmnop'), { error: 'mix' })
+})
+
+test('input parser: YouTube links, Spotify track links, rejected URLs, and plaintext search queries', () => {
+    const SP = '4cOdK2wGLETKBW3PvgPWqT'
+    // YouTube links pass through unchanged.
+    assert.deepEqual(parseMusicInput(`https://www.youtube.com/watch?v=${V1}`), { video: V1 })
+    assert.deepEqual(parseMusicInput(`https://youtu.be/${V1}?t=42`), { video: V1 })
+    assert.deepEqual(parseMusicInput(`https://www.youtube.com/playlist?list=${LIST}`), { list: LIST })
+    assert.deepEqual(parseMusicInput(`https://www.youtube.com/watch?list=RD${V1}`), { error: 'mix' })
+    // Spotify track links and URIs.
+    assert.deepEqual(parseMusicInput(`https://open.spotify.com/track/${SP}?si=abc123`), { spotify: SP })
+    assert.deepEqual(parseMusicInput(`https://open.spotify.com/intl-en/track/${SP}`), { spotify: SP })
+    assert.deepEqual(parseMusicInput(`play.spotify.com/track/${SP}`), { spotify: SP })
+    assert.deepEqual(parseMusicInput(`spotify:track:${SP}`), { spotify: SP })
+    // Unsupported Spotify types.
+    for (const bad of [
+        `https://open.spotify.com/playlist/${SP}`,
+        `https://open.spotify.com/album/${SP}`,
+        `https://open.spotify.com/artist/${SP}`,
+        `https://open.spotify.com/episode/${SP}`,
+        `spotify:playlist:${SP}`,
+        `spotify:album:${SP}`
+    ]) assert.deepEqual(parseMusicInput(bad), { error: 'spotify' }, bad)
+    // Bad Spotify track ID or rejected third-party URLs.
+    assert.deepEqual(parseMusicInput('https://open.spotify.com/track/short'), { error: 'link' })
+    assert.deepEqual(parseMusicInput('spotify:track:short'), { error: 'link' })
+    assert.deepEqual(parseMusicInput(`https://evil.example/watch?v=${V1}`), { error: 'link' })
+    assert.deepEqual(parseMusicInput(`http://open.spotify.com:8443/track/${SP}`), { error: 'link' })
+    assert.deepEqual(parseMusicInput('', ), { error: 'link' })
+    assert.deepEqual(parseMusicInput('   '), { error: 'link' })
+    assert.deepEqual(parseMusicInput(null), { error: 'link' })
+    // Plaintext queries (including colons, collapsed whitespace, stripped control chars, capped at 200 code points).
+    assert.deepEqual(parseMusicInput('Never Gonna Give You Up Rick Astley'), { query: 'Never Gonna Give You Up Rick Astley' })
+    assert.deepEqual(parseMusicInput('AC/DC: Back in Black'), { query: 'AC/DC: Back in Black' })
+    assert.deepEqual(parseMusicInput('10:35 Tiesto'), { query: '10:35 Tiesto' })
+    assert.deepEqual(parseMusicInput('  song\u0007\tname   artist  '), { query: 'song name artist' })
+    assert.equal(parseMusicInput('a'.repeat(250)).query.length, 200)
 })
 
 test('music line: IDs, limits and titles', () => {
