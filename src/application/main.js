@@ -41,6 +41,7 @@ import { roomFingerprint } from './room-archive.mjs';
 import * as voiceSettings from './voice-settings.mjs';
 import { listeningRoomTag, listeningStore } from './listening-store.mjs';
 import { wordleStore } from './wordle-store.mjs';
+import { attachWordlePopout } from './wordle-popout.mjs';
 import { wordleRoomTag } from '../network/wordle.mjs';
 import { ALERT_KEYS, attentionSettings, createAttention, muteStore, roomMuteId, overlayDotBitmap, overlayShareBitmap } from './attention.mjs';
 import { localServerRegistry, repairPortableIdentity, windowsIdentity } from './windows-identity.mjs';
@@ -1174,7 +1175,7 @@ function createMainWindow() {
         if (!quitting && closeToTray && (enterIdlePeer() || hideForFriends())) event.preventDefault();
     });
     // G7a: the friend chat windows close with the main window (then the app quits as before).
-    mainWindow.on('closed', () => { friendWindows.closeAll(); friendsPopout.close(); musicPopout.close(); imageDecoder.close(); });
+    mainWindow.on('closed', () => { friendWindows.closeAll(); friendsPopout.close(); musicPopout.close(); wordlePopout.close(); imageDecoder.close(); });
     // Room music: the visualizer of the bar stops while the room window is minimized or hidden.
     for (const name of ['minimize', 'hide', 'restore', 'show', 'maximize', 'unmaximize']) {
         mainWindow.on(name, () => {
@@ -1385,7 +1386,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
     });
     // Ready check (milestone 9): straight to the window, not in the event log (the log must not get the text).
     onLive('ready', data => sendToWindow('asscrack:ready', data));
-    onLive('wordle', data => sendToWindow('asscrack:wordle', data));
+    onLive('wordle', data => { sendToWindow('asscrack:wordle', data); wordlePopout.view(data); });
     // Room music: the view and the notices (titles: not in the event log), and the frames of the DJ (no decode here).
     onLive('music', data => { sendToWindow('asscrack:music', data); musicPopout.view(data); });
     onLive('music-notice', data => { sendToWindow('asscrack:music-notice', data); musicPopout.notice(data); });
@@ -1804,6 +1805,18 @@ const friendsPopout = attachFriendsPopout({
     warn: message => writeLog('WARN', message)
 });
 handleRoomIpc('asscrack:friends-popout', () => (node ? friendsPopout.open() : false));
+const wordlePopout = attachWordlePopout({
+    BrowserWindow, ipc: ipcMain, screen, profile: app.getPath('userData'), assets: __dirname,
+    getState: () => node?.wordleState() ?? null,
+    guess: word => { if (!node) throw new Error('Not logged in'); return node.wordleGuess(word); },
+    markShared: () => { if (!node) throw new Error('Not logged in'); return node.wordleMarkShared(); },
+    copyText: text => { clipboard.writeText(String(text ?? '').slice(0, 8192)); return true; },
+    shareToChat: () => { if (!node) return false; sendToWindow('asscrack:wordle-share-request'); return true; },
+    icon: path.join(__dirname, 'img', 'app.ico'),
+    nearBounds: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null),
+    warn: message => writeLog('WARN', message)
+});
+handleRoomIpc('asscrack:wordle-popout', () => (node ? wordlePopout.open() : false));
 registerFriendIpc(handleRoomIpc, {
     links: friendLinks, roomNode: () => node, openChat: friendId => friendWindows.open(friendId), query: queryRoomIpc
 });
@@ -2752,6 +2765,7 @@ function leaveRoom() {
     try { current.music?.reset(); } catch (err) { writeLog('WARN', `Music reset: ${err?.message ?? err}`); }
     music.reset();
     musicPopout.close();
+    wordlePopout.close();
     // P8b (conflict table of G5): Leave room stops the capture and the watch, and resets the screen state. The window
     // stops its capture track at the screen-state event, and the reload resets the window.
     resetScreen(current);
@@ -3017,6 +3031,8 @@ app.on('before-quit', event => {
     friendWindows.closeAll();
     friendsPopout.close();
     musicPopout.close();
+    wordlePopout.close();
+    wordlePopout.close();
     imageDecoder.dispose();
     musicEval.dispose();
     // Saved rooms (milestone 6): close the archive. G7a: after the friend nodes stop (they write to it).

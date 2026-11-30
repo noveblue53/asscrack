@@ -1,0 +1,21 @@
+/* Dedicated Daily Wordle window (wordle-window.html) */
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui, 'Segoe UI', Tahoma, sans-serif);
+}
+
+#wordle-dialog[data-mode="window"] {
+  display: block;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px 16px;
+  box-sizing: border-box;
+}

@@ -13,6 +13,7 @@ const SELF = 'self-peer-id';
 const SAM = '12D3KooWsamAAAAAAaaaa01';
 
 const WORDLE_ELS = [
+    { id: 'wordle-toggle', tag: 'button', children: [{ id: 'wordle-badge', tag: 'span', hidden: true }] },
     { id: 'room-options', children: [{ id: 'wordle-open', tag: 'button' }] },
     { id: 'wordle-dialog', tag: 'dialog', children: [
         { id: 'wordle-title', tag: 'h2' },
@@ -104,7 +105,7 @@ test('wordle-ui opens via /wordle, accepts guesses, updates scoreboard, and shar
 
     // Reset closes dialog.
     f.window.wordleUi.reset();
-    assert.equal(f.el('wordle-dialog').open, false);
+    assert.equal(Boolean(f.el('wordle-dialog').open), false);
 });
 
 test('wordle-ui /wordle share works through real renderer.js composer and Enter on buttons is not blocked', async () => {
@@ -168,4 +169,75 @@ test('wordle-ui /wordle share works through real renderer.js composer and Enter 
     assert.match(sentMessages[0], /^Wordle 2026-11-30 1\/6\n/);
     assert.equal(f.el('message-input').value, '');
     assert.equal(wordle.state().shared, true);
+});
+
+test('wordle-ui header button opens popout, badge updates, and chat share messages render graphical cards', async () => {
+    const clock = createClock();
+    const tag = wordleRoomTag('room-ui-card', 'Game Night');
+    let f = null;
+    let popoutOpens = 0;
+    const sentMessages = [];
+
+    const wordle = createWordle({
+        roomTag: tag,
+        selfPlayerId: SELF,
+        selfName: () => 'Parker',
+        playerIdOf: p => p,
+        nameOf: p => (p === SAM ? 'Sam' : p),
+        changed: view => f?.handlers.onWordle(view),
+        now: () => Date.UTC(2026, 10, 30, 12, 0, 0)
+    });
+
+    f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => wordle.state(),
+            guessWordle: async word => wordle.guess(word),
+            markWordleShared: async () => wordle.markShared(),
+            openWordleWindow: async () => { popoutOpens += 1; return true; },
+            send: async text => {
+                sentMessages.push(text);
+                return { id: `m-${sentMessages.length}`, time: clock.now(), accepted: 1 };
+            }
+        }
+    });
+    await f.login('Parker');
+
+    // Header button opens separate Wordle window when available.
+    f.el('wordle-toggle').click();
+    await settle();
+    assert.equal(popoutOpens, 1);
+    assert.equal(Boolean(f.el('wordle-dialog').open), false);
+
+    // Solve puzzle -> badge updates to 1 -> popout share request posts to chat and decorates message.
+    const answer = dailyWord(tag, '2026-11-30');
+    wordle.guess(answer);
+    await settle();
+    assert.equal(f.el('wordle-badge').hidden, false);
+    assert.equal(f.el('wordle-badge').textContent, '1');
+
+    f.handlers.onWordleShareRequest();
+    await settle();
+    assert.equal(sentMessages.length, 1);
+
+    // Received Wordle message from a friend renders a graphical card while keeping .text for quotes/search.
+    f.handlers.onMessage({
+        id: 'peer-msg-1',
+        from: 'Sam',
+        peerId: SAM,
+        text: 'Wordle 2026-11-30 2/6 (3-day streak)\n⬛🟨⬛⬛⬛\n🟩🟩🟩🟩🟩',
+        time: clock.now()
+    });
+    await settle();
+
+    const rows = f.el('messages').children;
+    const card = rows.at(-1).querySelector('.wordle-chat-card');
+    assert.ok(card);
+    assert.equal(card.querySelectorAll('.wordle-card-cell').length, 10);
+    assert.equal(rows.at(-1).querySelector('.text').classList.contains('sr-only'), true);
+    card.querySelector('.wordle-card-play').click();
+    await settle();
+    assert.equal(popoutOpens, 2);
 });

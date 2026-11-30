@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="aero-classic">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Daily Wordle – ASSCRACK</title>
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="wordle.css">
+  <link rel="stylesheet" href="wordle-window.css">
+  <link rel="stylesheet" href="ui-state.css">
+</head>
+<body>
+  <main id="wordle-dialog" data-mode="window" aria-labelledby="wordle-title">
+    <header class="wordle-head">
+      <h2 id="wordle-title">Daily Wordle</h2>
+      <span id="wordle-day" class="wordle-day"></span>
+    </header>
+    <div class="wordle-body">
+      <div class="wordle-play">
+        <div id="wordle-grid" class="wordle-grid" role="grid" aria-label="Wordle board"></div>
+        <p id="wordle-status" role="status" aria-live="polite"></p>
+        <div id="wordle-actions" class="wordle-actions" hidden>
+          <button id="wordle-share" type="button">Share to chat</button>
+          <button id="wordle-copy" type="button">Copy grid</button>
+        </div>
+        <div id="wordle-keyboard" class="wordle-keyboard" role="group" aria-label="Wordle keyboard"></div>
+      </div>
+      <aside class="wordle-side" aria-label="Room scoreboard">
+        <div id="wordle-stats" class="wordle-stats"></div>
+        <h3 id="wordle-board-title">Room scoreboard</h3>
+        <p id="wordle-board-empty">No scores yet today.</p>
+        <ul id="wordle-scoreboard" class="wordle-scoreboard"></ul>
+      </aside>
+    </div>
+  </main>
+  <script src="friends-window.js"></script>
+  <script src="wordle-ui.js"></script>
+</body>
+</html>
