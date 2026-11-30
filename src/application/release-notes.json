@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.16",
+    "date": "2026-11-30",
+    "notes": [
+      "- Collapsed chat connection updates: runs of 3 or more consecutive join, leave, and reconnect notes fold into one expandable pill with a time range.",
+      "- Network map spring physics fix: dragging nodes with high-polling-rate mice stays smooth without jiggling connected neighbors.",
+      "- Mobile Home Screen icon caching fix, deterministic diagnostic journal flushing, and cleaner startup without listener warnings."
+    ]
+  },
+  {
     "version": "1.0.15",
     "date": "2026-11-30",
     "notes": [
