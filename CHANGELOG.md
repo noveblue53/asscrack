@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Desktop UI simplification** (`src/application/index.html`, `src/application/styles.css`, `src/application/desktop-controls.css`, `src/application/voice-panel.css`, `src/application/themes.css`, `src/application/transcript-notes.css`):
+  - Tucked advanced login fields (`Public address`, `Open port (UPnP)`, `Save room`, `Keep history`, `Copy device ID`) into a collapsible `More options` disclosure.
+  - Compacted the buddy sidebar `#voice-controls` dock into a 2-column grid with a gear-icon `Audio` settings button.
+  - Organized `#room-options` into grouped sections, removed the duplicate `Wordle` button, collapsed diagnostics under `Troubleshooting`, and pinned `Leave room…` to the footer.
+  - Collapsed `#member-invite-form` under `Invite by device ID` in `#invite-panel` so the room code stays primary.
+  - Centered and tightened `#voice-settings` so all three sections fit within the default 800×600 window without scrolling, and compacted the `Send again` retry button on unsent messages.
+  - Verified (`127.0.0.1` / `this PC`): `npm test` (`1593` pass, `0` fail, `18` skipped); live Electron launch via CDP (`0` console errors, all panels inspected).
+
 - **Desktop UI polish: reaction spacing, emoji picker, popout titlebars, and nested Settings menu** (`src/application/styles.css`, `src/application/desktop-controls.css`, `src/application/reactions-ui.js`, `src/application/window-frame.mjs`, `src/application/window-frame.js`, `src/application/popout-frame.css`, `src/application/main.js`, `src/application/index.html`, `src/application/layout.js`, popout windows/preloads):
   - Floated `.btn-react` above `.bubble-text` like `.btn-quote` so message bubbles no longer have extra blank space above text.
   - Replaced the Windows 10 tofu emoji (`🫡`) and upgraded the emoji picker with search and 7 categorized Unicode 6.0–12.0 tabs.
