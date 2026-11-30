@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.13",
+    "date": "2026-11-30",
+    "notes": [
+      "- Daily Wordle: play the real NYT Daily Wordle together in a dedicated window with a 14,869-word dictionary, room scoreboard with avatars, group streaks, winner stars, Today/Yesterday tabs, and graphical chat result cards.",
+      "- Mobile browser client & PWA: desktop-parity Frutiger Aero glass UI with all 9 themes and CRT scanlines, chat bubbles, member list, persistent Bridge Root CA (/ca.cer), Home Screen icons, and first-open install guide.",
+      "- Interactive network map: see profile pictures on peer nodes and drag nodes around with spring physics (double-click background to reset).",
+      "- Multi-PC UPnP fixes: unique per-PC port mapping descriptions, automatic ephemeral external port retries on router port conflicts, and per-device friend base ports."
+    ]
+  },
+  {
     "version": "1.0.12",
     "date": "2026-11-30",
     "notes": [
