@@ -53,7 +53,7 @@ class ScreenAudioPlayback extends AudioWorkletProcessor {
         this.port.onmessage = ({ data }) => {
             if (!data) return;
             if (data.type === 'samples' && data.left instanceof Float32Array && data.right instanceof Float32Array &&
-                data.left.length === data.right.length) {
+                data.left.length > 0 && data.left.length === data.right.length) {
                 this.add(data.left, data.right);
             } else if (data.type === 'clear') {
                 this.chunks = [];
@@ -77,7 +77,7 @@ class ScreenAudioPlayback extends AudioWorkletProcessor {
 
     process(_inputs, outputs) {
         const out = outputs[0];
-        const l = out[0], r = out[1] ?? out[0];
+        const l = out && out[0], r = (out && out[1]) ?? l;
         if (!l) return true;
         l.fill(0);
         if (r !== l) r.fill(0);

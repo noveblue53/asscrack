@@ -8,7 +8,28 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (-not $IsWindows) { throw 'Use this build script on Windows.' }
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { throw 'Use this build script on Windows.' }
+
+function ConvertFrom-JsonHashtable([string]$Json) {
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        return ($Json | ConvertFrom-Json -AsHashtable)
+    }
+    Add-Type -AssemblyName System.Web.Extensions
+    $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $serializer.MaxJsonLength = [int]::MaxValue
+    function Convert-Node($Value) {
+        if ($Value -is [System.Collections.IDictionary]) {
+            $ht = @{}
+            foreach ($k in $Value.Keys) { $ht[$k] = Convert-Node $Value[$k] }
+            return $ht
+        }
+        if ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [string])) {
+            return ,@($Value | ForEach-Object { Convert-Node $_ })
+        }
+        return $Value
+    }
+    return Convert-Node ($serializer.DeserializeObject($Json))
+}
 $root = Split-Path $PSScriptRoot -Parent
 $output = [System.IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh output directory.' }
@@ -26,7 +47,7 @@ try {
     $changes = git status --porcelain --untracked-files=all
     if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Build from a clean checkout so the candidate can be traced to one source commit.' }
 
-    $package = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json -AsHashtable
+    $package = ConvertFrom-JsonHashtable (Get-Content -LiteralPath 'package.json' -Raw)
     $config = $package.build
     $config.directories.output = Join-Path $work 'dist'
     $config.forceCodeSigning = $Mode -eq 'TrustedSigned'
@@ -58,14 +79,14 @@ try {
     [System.IO.Directory]::CreateDirectory($work) | Out-Null
     $config.electronDist = & "$PSScriptRoot/get-windows-electron.ps1" -OutputDirectory (Join-Path $work 'electron')
     $configPath = Join-Path $work 'build.json'
-    ConvertTo-Json -InputObject $config -Depth 32 | Set-Content -LiteralPath $configPath -Encoding utf8
+    [System.IO.File]::WriteAllText($configPath, (ConvertTo-Json -InputObject $config -Depth 32), [System.Text.UTF8Encoding]::new($false))
     & node './node_modules/electron-builder/out/cli/cli.js' --win portable --x64 --publish never --config $configPath
     if ($LASTEXITCODE -ne 0) { throw 'Windows portable build failed.' }
     $exe = Join-Path $config.directories.output $config.portable.artifactName
     $verification = Join-Path $work 'verify'
     & node './build/verify-windows-portable.cjs' $exe $verification $SevenZip $config.electronDist
     if ($LASTEXITCODE -ne 0) { throw 'The embedded Windows payload did not match the candidate source.' }
-    $evidence = Get-Content -LiteralPath (Join-Path $verification 'verification.json') -Raw | ConvertFrom-Json -AsHashtable
+    $evidence = ConvertFrom-JsonHashtable (Get-Content -LiteralPath (Join-Path $verification 'verification.json') -Raw)
     if ($config.forceCodeSigning) {
         $evidence.signatures = @(& "$PSScriptRoot/verify-windows-signatures.ps1" -Files @($exe, $evidence.application) -SignerSha256 $SignerSha256)
     } else {
@@ -78,7 +99,7 @@ try {
 
     [System.IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath $exe -Destination $staged
-    ConvertTo-Json -InputObject $evidence -Depth 32 | Set-Content -LiteralPath (Join-Path $staged 'verification.json') -Encoding utf8
+    [System.IO.File]::WriteAllText((Join-Path $staged 'verification.json'), (ConvertTo-Json -InputObject $evidence -Depth 32), [System.Text.UTF8Encoding]::new($false))
     [System.IO.Directory]::Move($staged, $output)
     Write-Output "Verified candidate and evidence: $output"
 } finally {

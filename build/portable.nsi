@@ -86,7 +86,7 @@ Section
           File /r "${APP_DIR_ARM64}\*.*"
         ${else}
           File /r "${APP_DIR_64}\*.*"
-        {endIf}
+        ${endIf}
       !endif
     !else
       !ifdef APP_DIR_32
@@ -116,7 +116,7 @@ Section
     BgImage::Destroy
   !endif
 
-	ExecWait "$INSTDIR\${APP_EXECUTABLE_FILENAME} $R0" $0
+	ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" $R0' $0
   SetErrorLevel $0
 
   SetOutPath $EXEDIR
