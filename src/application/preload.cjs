@@ -258,6 +258,13 @@ contextBridge.exposeInMainWorld('asscrack', {
     voteReady: (id, vote) => ipcRenderer.invoke('asscrack:ready-vote', String(id), String(vote)),
     closeReady: id => ipcRenderer.invoke('asscrack:ready-close', String(id)),
     onReady: listen('asscrack:ready'),
+    // Room polls.
+    getPolls: () => ipcRenderer.invoke('asscrack:polls-state'),
+    openPoll: (question, options) => ipcRenderer.invoke('asscrack:poll-open', String(question ?? ''),
+        Array.isArray(options) ? options.map(o => String(o ?? '')) : []),
+    votePoll: (id, option) => ipcRenderer.invoke('asscrack:poll-vote', String(id), Number(option)),
+    closePoll: id => ipcRenderer.invoke('asscrack:poll-close', String(id)),
+    onPolls: listen('asscrack:polls'),
     getWordle: () => ipcRenderer.invoke('asscrack:wordle-state'),
     guessWordle: word => ipcRenderer.invoke('asscrack:wordle-guess', String(word ?? '')),
     markWordleShared: () => ipcRenderer.invoke('asscrack:wordle-shared'),

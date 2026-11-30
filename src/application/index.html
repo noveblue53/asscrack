@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="avatars.css">
   <link rel="stylesheet" href="voice-channels.css">
   <link rel="stylesheet" href="ready-check.css">
+  <link rel="stylesheet" href="polls.css">
   <link rel="stylesheet" href="wordle.css">
   <link rel="stylesheet" href="music.css">
   <link rel="stylesheet" href="friends.css">
@@ -568,6 +569,7 @@
         <!-- ready-check-ui.js: the live ready checks of the room (milestone 9), one block for each check. They are not
              in the transcript. -->
         <section id="ready-bar" aria-label="Ready check" hidden></section>
+        <section id="poll-bar" aria-label="Room polls" hidden></section>
         <!-- G7a: friend-requests-ui.js shows a friend request of a person in this room. -->
         <div id="friend-request-bar" role="group" aria-labelledby="friend-request-text" hidden>
           <p id="friend-request-text"></p>
@@ -1114,6 +1116,7 @@
   <script src="voice-channels-ui.js"></script>
   <script src="typing.js"></script>
   <script src="ready-check-ui.js"></script>
+  <script src="polls-ui.js"></script>
   <script src="wordle-ui.js"></script>
   <script src="music-ui.js"></script>
   <script src="music-viz-core.js"></script>

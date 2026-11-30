@@ -138,6 +138,7 @@
             // The main process stops the node and then reloads the window. The ready check view (P9A) ends now.
             if (await api.leaveRoom()) {
                 window.readyCheckUi?.reset();
+                window.pollsUi?.reset();
                 window.wordleUi?.reset();
                 return;
             }

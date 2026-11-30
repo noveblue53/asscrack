@@ -211,6 +211,24 @@ test('the ready check calls send the text, the check ID and the vote as text, an
     assert.deepEqual(JSON.parse(JSON.stringify(got)), [{ checks: [] }]);
 });
 
+test('the poll calls send the question, options, poll ID and option index, and onPolls gives the view', () => {
+    const b = loadBridge();
+    b.api.getPolls();
+    b.api.openPoll('Lunch?', ['Pizza', 'Tacos']);
+    b.api.votePoll('id-1', 1);
+    b.api.closePoll({ toString: () => 'id-1' });
+    assert.deepEqual(b.invoked, [
+        ['asscrack:polls-state'],
+        ['asscrack:poll-open', 'Lunch?', ['Pizza', 'Tacos']],
+        ['asscrack:poll-vote', 'id-1', 1],
+        ['asscrack:poll-close', 'id-1']
+    ]);
+    const got = [];
+    b.api.onPolls(view => got.push(view));
+    b.emit('asscrack:polls', { polls: [] });
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), [{ polls: [] }]);
+});
+
 test('the wordle calls send the guess as text, and onWordle gives the view', () => {
     const b = loadBridge();
     b.api.getWordle();

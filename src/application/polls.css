@@ -1,0 +1,55 @@
+/* Room polls: the #poll-bar above the composer (polls-ui.js). */
+#poll-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  margin: 0 6px 4px;
+  overflow-y: auto;
+}
+#poll-bar[hidden] { display: none; }
+#poll-bar .poll-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #9fb6cc);
+  border-radius: 6px;
+  background: var(--surface-raised, #f4f8fc);
+  color: var(--ink, #1d2b3a);
+  font: 12px/1.35 var(--font-small);
+}
+#poll-bar .poll-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#poll-bar .poll-question {
+  flex: 1 1 auto;
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+#poll-bar .poll-state {
+  color: var(--ink-soft, #5b7a99);
+  font-style: italic;
+}
+#poll-bar .poll-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#poll-bar .poll-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#poll-bar .poll-option[aria-pressed="true"] {
+  font-weight: 700;
+  outline: 2px solid var(--accent, #2f7fd0);
+  outline-offset: -2px;
+}
+#poll-bar .poll-option-count {
+  color: var(--ink-soft, #5b7a99);
+}

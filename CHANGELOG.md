@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Quick room polls** (`src/network/polls.mjs`, `src/network/node.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/polls-ui.js`, `src/application/polls.css`, `src/application/renderer.js`, `src/application/app-shell.js`, `test/polls.test.mjs`, `test/preload-bridge.test.mjs`):
+  - Added `/poll Question | Option 1 | Option 2` (2 to 6 options, single-choice vote per `peerId` with vote replacement, and creator-only close) rendered in `#poll-bar` above the composer.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/polls.test.mjs test/ready-check.test.mjs test/preload-bridge.test.mjs` (`41` pass, `0` fail).
+
 - **Mobile PWA inline image viewing and photo upload** (`src/application/mobile-bridge.mjs`, `src/application/main.js`, `src/mobile/transport.js`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-bridge.test.mjs`, `test/mobile-client.test.mjs`):
   - Added authenticated `POST /api/attachments` (10 MB cap, PNG/JPEG/WebP/GIF magic-byte validation, staged handoff to `node.postAttachment`) and `GET /api/attachments/:id/thumb` (verified image thumbnail serving) in `mobile-bridge.mjs` and `main.js`.
   - Added `<input id="photo-input" type="file" accept="image/*">` and `#photo-btn` in the mobile composer, client-side 10 MB guard, `sendAttachment`/`attachmentThumbUrl` in `transport.js`, and inline thumbnail rendering with full-screen modal fallback in `app.js`.
