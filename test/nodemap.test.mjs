@@ -273,3 +273,178 @@ test('node map renders swarm transfer edges and marks active seeders', () => {
     assert.match(document.querySelector('[data-node="b"]').textContent, /Seeding shared file/)
     assert.equal(legend.querySelector('[data-legend="file"]').hidden, false)
 })
+
+test('map renders profile pictures on nodes with fallback on invalid hash or load error', async () => {
+    const { document, window, Event } = createDom([{ id: 'node-map' }, { id: 'map-legend', children:
+        ['relay', 'direct', 'relayed', 'unknown', 'full', 'voice', 'speaking', 'file'].map(key => ({ id: key })) }])
+    const legend = document.getElementById('map-legend')
+    for (const key of legend.children) key.dataset.legend = key.id
+    document.createElementNS = (_, name) => document.createElement(name)
+    window.matchMedia = () => ({ matches: true })
+    class ResizeObserver { observe() {} }
+    const source = readFileSync(new URL('../src/application/nodemap.js', import.meta.url), 'utf8')
+    runInNewContext(source, { document, window, ResizeObserver, setTimeout: () => 1, clearTimeout() {} })
+
+    const hashA = 'a'.repeat(64)
+    const hashB = 'b'.repeat(64)
+    const hashD = 'd'.repeat(64)
+    window.nodeMap.update({
+        self: 'a', host: 'a',
+        nodes: [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }, { id: 'c', name: 'Cara' }],
+        links: {}
+    })
+    window.nodeMap.setAvatars({ self: hashA, peers: { b: hashB, c: 'not-valid' } })
+
+    const nodeA = document.querySelector('[data-node="a"]')
+    const nodeB = document.querySelector('[data-node="b"]')
+    const nodeC = document.querySelector('[data-node="c"]')
+    const imgA = nodeA.querySelector('.nm-avatar')
+    const imgB = nodeB.querySelector('.nm-avatar')
+    const imgC = nodeC.querySelector('.nm-avatar')
+
+    assert.equal(nodeA.getAttribute('data-avatar'), 'true')
+    assert.equal(imgA.getAttribute('href'), `avatar/${hashA}`)
+    assert.equal(nodeB.getAttribute('data-avatar'), 'true')
+    assert.equal(imgB.getAttribute('href'), `avatar/${hashB}`)
+    assert.equal(nodeC.getAttribute('data-avatar'), null)
+    assert.equal(imgC.getAttribute('href'), null)
+
+    // Changing node state (showNode rewrites class) preserves data-avatar="true".
+    window.nodeMap.update({
+        self: 'a', host: 'a',
+        nodes: [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob', inVoice: true }, { id: 'c', name: 'Cara' }],
+        links: {}
+    })
+    assert.equal(nodeA.getAttribute('data-avatar'), 'true')
+    assert.equal(nodeB.getAttribute('data-avatar'), 'true')
+
+    // Load error on b clears avatar and ignores re-setting the same failed hash.
+    imgB.dispatchEvent(new Event('error', { bubbles: false }))
+    assert.equal(nodeB.getAttribute('data-avatar'), null)
+    assert.equal(imgB.getAttribute('href'), null)
+    window.nodeMap.setAvatars({ self: hashA, peers: { b: hashB } })
+    assert.equal(nodeB.getAttribute('data-avatar'), null)
+    assert.equal(imgB.getAttribute('href'), null)
+
+    // A new hash recovers b's avatar.
+    window.nodeMap.setAvatars({ self: hashA, peers: { b: hashD } })
+    assert.equal(nodeB.getAttribute('data-avatar'), 'true')
+    assert.equal(imgB.getAttribute('href'), `avatar/${hashD}`)
+
+    // Clearing all avatars removes data-avatar and href on all nodes.
+    window.nodeMap.setAvatars({ self: null, peers: {} })
+    assert.equal(nodeA.getAttribute('data-avatar'), null)
+    assert.equal(imgA.getAttribute('href'), null)
+    assert.equal(nodeB.getAttribute('data-avatar'), null)
+    assert.equal(imgB.getAttribute('href'), null)
+
+    // Verify src/application/avatars-ui.js forwards api.getAvatars() updates to window.nodeMap.setAvatars.
+    const avatarDom = createDom([
+        'avatar-dialog', 'avatar-crop', 'avatar-crop-image', 'avatar-zoom',
+        'avatar-choose', 'avatar-save', 'avatar-remove', 'avatar-error'
+    ].map(id => ({ id })))
+    const forwarded = []
+    avatarDom.window.asscrack = { getAvatars: async () => ({ self: hashA, peers: { b: hashB }, devices: {} }) }
+    avatarDom.window.nodeMap = { setAvatars: v => forwarded.push(v) }
+    const avatarsUiSource = readFileSync(new URL('../src/application/avatars-ui.js', import.meta.url), 'utf8')
+    runInNewContext(avatarsUiSource, {
+        document: avatarDom.document,
+        window: avatarDom.window,
+        Element: avatarDom.document.body.constructor,
+        MutationObserver: class { observe() {} }
+    })
+    await new Promise(resolve => globalThis.setTimeout(resolve, 0))
+    assert.equal(forwarded.length, 1)
+    assert.equal(forwarded[0].self, hashA)
+    assert.equal(forwarded[0].peers.b, hashB)
+})
+
+test('map nodes can be dragged to rearrange, jiggle connected neighbors, keep click-to-inspect, and reset on background double-click', () => {
+    const { document, window, Event } = createDom([{ id: 'node-map' }, { id: 'map-legend', children:
+        ['relay', 'direct', 'relayed', 'unknown', 'full', 'voice', 'speaking', 'file'].map(key => ({ id: key })) }])
+    const legend = document.getElementById('map-legend')
+    for (const key of legend.children) key.dataset.legend = key.id
+    document.createElementNS = (_, name) => document.createElement(name)
+    window.matchMedia = () => ({ matches: false, addEventListener() {} })
+    class ResizeObserver { observe() {} }
+
+    let now = 1000
+    let rafFn = null
+    const opened = []
+    window.peerInspector = { open(id) { opened.push(id) }, update() {} }
+
+    const source = readFileSync(new URL('../src/application/nodemap.js', import.meta.url), 'utf8')
+    runInNewContext(source, {
+        document,
+        window,
+        ResizeObserver,
+        performance: { now: () => now },
+        setTimeout: () => 1,
+        clearTimeout() {},
+        requestAnimationFrame(fn) { rafFn = fn; return 77 },
+        cancelAnimationFrame(id) { if (id === 77) rafFn = null }
+    })
+
+    window.nodeMap.update({
+        self: 'a', host: 'a',
+        nodes: [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }, { id: 'c', name: 'Cara' }],
+        links: { a: ['b', 'c'] }
+    })
+
+    const svg = document.querySelector('svg')
+    const nodeA = document.querySelector('[data-node="a"]')
+    const nodeB = document.querySelector('[data-node="b"]')
+    const edgeAB = document.querySelector('[data-from="a"][data-to="b"]')
+    const origBTransform = nodeB.getAttribute('transform')
+    const origATransform = nodeA.getAttribute('transform')
+    const origEdgeX2 = edgeAB.getAttribute('x2')
+
+    // Plain click opens peer inspector.
+    nodeB.dispatchEvent(new Event('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 10 }))
+    svg.dispatchEvent(new Event('pointerup', { button: 0, pointerId: 1, clientX: 10, clientY: 10 }))
+    nodeB.click()
+    assert.deepEqual(opened, ['b'])
+
+    // Dragging b moves it, updates edges, suppresses synthetic click, and jiggles connected neighbor a.
+    nodeB.dispatchEvent(new Event('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 10 }))
+    svg.dispatchEvent(new Event('pointermove', { pointerId: 1, clientX: 50, clientY: 35 }))
+    svg.dispatchEvent(new Event('pointerup', { button: 0, pointerId: 1, clientX: 50, clientY: 35 }))
+    nodeB.click()
+
+    const draggedBTransform = nodeB.getAttribute('transform')
+    assert.notEqual(draggedBTransform, origBTransform)
+    assert.notEqual(edgeAB.getAttribute('x2'), origEdgeX2)
+    assert.deepEqual(opened, ['b'])
+    assert.ok(rafFn !== null, 'spring jiggle should schedule requestAnimationFrame')
+
+    let neighborMoved = false
+    for (let i = 0; i < 80 && rafFn !== null; i++) {
+        now += 16
+        const fn = rafFn
+        rafFn = null
+        fn(now)
+        if (nodeA.getAttribute('transform') !== origATransform) neighborMoved = true
+    }
+    assert.ok(neighborMoved, 'connected neighbor a should jiggle during spring physics')
+    assert.equal(rafFn, null, 'physics should settle and stop RAF')
+
+    // Adding a 4th node preserves b's custom rearranged position.
+    const settledBTransform = nodeB.getAttribute('transform')
+    window.nodeMap.update({
+        self: 'a', host: 'a',
+        nodes: [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }, { id: 'c', name: 'Cara' }, { id: 'd', name: 'Dan' }],
+        links: { a: ['b', 'c', 'd'] }
+    })
+    assert.equal(nodeB.getAttribute('transform'), settledBTransform)
+
+    // Background double-click resets b back to its ring position.
+    svg.dispatchEvent(new Event('dblclick', { bubbles: false }))
+    for (let i = 0; i < 120 && rafFn !== null; i++) {
+        now += 16
+        const fn = rafFn
+        rafFn = null
+        fn(now)
+    }
+    assert.equal(rafFn, null)
+    assert.equal(nodeB.getAttribute('transform'), origBTransform)
+})
