@@ -130,3 +130,25 @@ test('P7c: the retry state survives a restart, a bad retry state keeps the part,
         assert.equal(loaded.resumable, undefined)
     }
 })
+
+test('writeMeta replaces the metadata file atomically via temp file and rename', async t => {
+    const dir = await folder(t)
+    const { partials } = store(dir)
+    const file = await temp(dir, 'atomic.tmp', 2048)
+    assert.equal(await partials.adopt(file, { sha256: SHA_A, size: 10000, name: 'atomic.bin', offerId: 'o1', bytes: 2048 }), true)
+    const metaPath = path.join(dir, `.asscrack-resume-${partialKey(SHA_A, 10000)}.json`)
+    const beforeIno = (await fsp.stat(metaPath)).ino
+
+    const claim = await partials.claim(SHA_A, 10000)
+    assert.ok(claim)
+    assert.equal(await partials.release(claim.key, { bytes: 4096, offerId: 'o2' }), true)
+    const afterIno = (await fsp.stat(metaPath)).ino
+    assert.notEqual(afterIno, beforeIno, 'writeMeta must replace via temp + rename instead of overwriting in place')
+
+    const files = await fsp.readdir(dir)
+    assert.equal(files.some(name => name.endsWith('.tmp')), false, 'no temp files left behind')
+
+    const [reloaded] = await store(dir).partials.list()
+    assert.equal(reloaded?.bytes, 2048)
+    assert.equal(reloaded?.offerId, 'o2')
+})

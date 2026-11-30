@@ -28,6 +28,11 @@ const SWARM_REPLY_LIMIT = 4096
 const SWARM_MANIFEST_LIMIT = 5 * 1024 * 1024
 const SWARM_TICK_MS = 1000
 const SWARM_NO_PEER_TIMEOUT_MS = 5000
+const MIN_SWARM_PIECE_SIZE = 16384
+const MAX_SWARM_STREAMS = 64
+const MAX_SWARM_STREAMS_PER_PEER = 8
+const MAX_SWARMS = 64
+const SWARM_SEED_TTL_MS = 2 * 60 * 60 * 1000
 const PROGRESS_INTERVAL_MS = 100
 const CANCEL_WAIT_MS = 500
 const RETRY_WAIT_MS = 10000
@@ -270,6 +275,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
     // Active transfers: key `${direction}|${offerId}|${peerId}` -> transfer
     const active = new Map()
     const requests = new Set()
+    const swarmStreams = new Set()
     const allowOfferControl = roomRateLimit(32, 128)
     // Peer cancel signals for active transfers: key `${offerId}|${peerId}`
     const cancelSignals = new Map()
@@ -283,6 +289,13 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         ? fileSwarmOptions.tickMs : SWARM_TICK_MS
     const swarmNoPeerTimeoutMs = Number.isSafeInteger(fileSwarmOptions?.noPeerTimeoutMs) && fileSwarmOptions.noPeerTimeoutMs > 0
         ? fileSwarmOptions.noPeerTimeoutMs : SWARM_NO_PEER_TIMEOUT_MS
+    const swarmMaxEntries = Number.isSafeInteger(fileSwarmOptions?.maxSwarms) && fileSwarmOptions.maxSwarms > 0
+        ? fileSwarmOptions.maxSwarms : MAX_SWARMS
+    const swarmSeedTtlMs = Number.isSafeInteger(fileSwarmOptions?.seedTtlMs) && fileSwarmOptions.seedTtlMs > 0
+        ? fileSwarmOptions.seedTtlMs : SWARM_SEED_TTL_MS
+    const swarmPieceTimeoutMs = Math.min(fileIdleTimeout,
+        Number.isSafeInteger(fileSwarmOptions?.pieceTimeoutMs) && fileSwarmOptions.pieceTimeoutMs > 0
+            ? fileSwarmOptions.pieceTimeoutMs : SWARM_DEFAULTS.requestTimeoutMs)
     const swarmNow = typeof fileSwarmOptions?.now === 'function' ? fileSwarmOptions.now : Date.now
     let stopping = false
     let preparing = 0
@@ -449,6 +462,28 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             forgetSource(offer)
             forgetRetry(id)
         }
+        pruneSwarms()
+    }
+
+    function pruneSwarms() {
+        const now = swarmNow()
+        for (const [sha, entry] of swarms) {
+            if (entry.role !== 'seed' || entry.finalizing) continue
+            if (entry.swarm.progress().activeSeedPeers.length > 0) continue
+            if (now - entry.lastActiveAt >= swarmSeedTtlMs) swarms.delete(sha)
+        }
+        while (swarms.size > swarmMaxEntries) {
+            let victim = null
+            for (const [sha, entry] of swarms) {
+                if (entry.role !== 'seed' || entry.finalizing) continue
+                const busy = entry.swarm.progress().activeSeedPeers.length > 0
+                if (!victim || (victim.busy && !busy) || (victim.busy === busy && entry.lastActiveAt < victim.lastActiveAt)) {
+                    victim = { sha, busy, lastActiveAt: entry.lastActiveAt }
+                }
+            }
+            if (!victim) break
+            swarms.delete(victim.sha)
+        }
     }
 
     const expiryTimer = setInterval(() => {
@@ -613,6 +648,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         if (existing) {
             if (roomWide) existing.roomWide = true
             for (const p of authorizedPeers) existing.authorizedPeers.add(p)
+            existing.lastActiveAt = swarmNow()
             if (existing.role === 'seed') {
                 if (typeof prepared.filePath === 'string') existing.filePath = prepared.filePath
                 if (prepared.dev !== undefined) existing.originalMeta = prepared
@@ -640,6 +676,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             filePath: prepared.filePath,
             originalMeta: prepared.dev !== undefined ? prepared : null,
             fh: null,
+            fhReaders: 0,
+            fhDrained: null,
+            finalizing: false,
+            lastActiveAt: swarmNow(),
             roomWide: Boolean(roomWide),
             authorizedPeers: new Set(authorizedPeers),
             uploadedTo: new Map(),
@@ -647,6 +687,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             swarm
         }
         swarms.set(prepared.sha256, entry)
+        pruneSwarms()
         return entry
     }
 
@@ -1204,6 +1245,15 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         return libp2p?.getConnections().find(c => c.remotePeer.toString() === peerId && c.status === 'open') ?? null
     }
 
+    async function closeEntryFh(entry, fh) {
+        if (entry) entry.fh = null
+        if (entry && entry.fhReaders > 0) {
+            entry.fhDrained ??= Promise.withResolvers()
+            await entry.fhDrained.promise
+        }
+        await fh.close()
+    }
+
     async function readSwarmManifest(peerId, sha256, size, pieceSize, signal) {
         const connection = openPeerConnection(peerId)
         if (!connection) throw new TransferFailure('peer left')
@@ -1211,6 +1261,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             runOnTransientConnection: true,
             signal: AbortSignal.any([signal, AbortSignal.timeout(fileOpenTimeout)])
         })
+        const onAbort = () => abortStream(stream, 'Swarm manifest cancelled')
+        signal.addEventListener('abort', onAbort, { once: true })
+        const timer = setTimeout(() => abortStream(stream, 'Swarm manifest timed out'), Math.min(fileOpenTimeout, fileIdleTimeout))
+        timer.unref?.()
         try {
             await stream.sink([Buffer.from(JSON.stringify({ op: 'manifest', sha256 }) + '\n')])
             const it = stream.source[Symbol.asyncIterator]()
@@ -1231,6 +1285,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         } catch (err) {
             abortStream(stream, 'Swarm manifest ended')
             throw err
+        } finally {
+            clearTimeout(timer)
+            signal.removeEventListener('abort', onAbort)
         }
     }
 
@@ -1238,12 +1295,26 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         const connection = openPeerConnection(peerId)
         if (!connection) return { ok: false, reason: 'peer-left' }
         let stream
+        let idleTimer = null
+        const onAbort = () => abortStream(stream, 'Swarm piece cancelled')
+        const resetIdle = () => {
+            clearTimeout(idleTimer)
+            idleTimer = setTimeout(() => abortStream(stream, 'Swarm piece timed out'), swarmPieceTimeoutMs)
+            idleTimer.unref?.()
+        }
         try {
             stream = await connection.newStream(FILE_SWARM_PROTOCOL, {
                 runOnTransientConnection: true,
                 signal: AbortSignal.any([signal, AbortSignal.timeout(fileOpenTimeout)])
             })
+            if (signal.aborted) {
+                abortStream(stream, 'Swarm piece cancelled')
+                return { ok: false, reason: 'cancelled' }
+            }
+            signal.addEventListener('abort', onAbort, { once: true })
+            resetIdle()
             await stream.sink([Buffer.from(JSON.stringify({ op: 'piece', sha256, index }) + '\n')])
+            resetIdle()
             const it = stream.source[Symbol.asyncIterator]()
             const answer = await readReply(it, SWARM_REPLY_LIMIT)
             if (!answer) return { ok: false, reason: 'incomplete' }
@@ -1265,6 +1336,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             }
             if (total < expectedLength) {
                 for await (const chunk of joinSource([], it)) {
+                    resetIdle()
                     if (signal.aborted) throw new Error('cancelled')
                     for (const part of chunk instanceof Uint8Array ? [chunk] : chunk) {
                         if (total + part.byteLength > expectedLength) {
@@ -1283,6 +1355,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         } catch {
             abortStream(stream, 'Swarm piece ended')
             return { ok: false, reason: 'stream-error' }
+        } finally {
+            clearTimeout(idleTimer)
+            signal.removeEventListener('abort', onAbort)
         }
     }
 
@@ -1294,9 +1369,15 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         let entry = null
         let tickTimer = null
         const abortCtrl = new AbortController()
-        t.abort = () => abortCtrl.abort()
+        const done = Promise.withResolvers()
+        done.promise.catch(() => {})
+        t.abort = () => {
+            abortCtrl.abort()
+            done.reject(new Error('cancelled'))
+        }
         const halted = () => t.selfCancel || t.peerCancel || t.pause || stopping
         const inFlightTasks = new Set()
+        const inFlightControllers = new Map()
         const seederBytes = new Map()
         let receivedBytes = 0
         let lastProgressAt = 0
@@ -1341,7 +1422,6 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             })
             swarm.setPeerHave(peerId, manifest.bitfield)
 
-            const done = Promise.withResolvers()
             let pumping = false
             let pumpAgain = false
             let noPeerSince = null
@@ -1355,6 +1435,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 filePath: temp,
                 originalMeta: null,
                 fh,
+                fhReaders: 0,
+                fhDrained: null,
+                finalizing: false,
+                lastActiveAt: swarmNow(),
                 roomWide: true,
                 authorizedPeers: new Set(),
                 uploadedTo: new Map(),
@@ -1363,6 +1447,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 pump: null
             }
             swarms.set(sha256, entry)
+            pruneSwarms()
 
             const swarmPeers = () => openPeers().filter(p => p !== selfId && isSwarmCapable(p))
             for (const p of swarmPeers()) {
@@ -1371,9 +1456,16 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
 
             async function fetchOne(remotePeerId, index) {
                 const range = pieceRange(index, size, pieceSize)
+                const flightKey = `${remotePeerId}|${index}`
+                const pieceCtrl = new AbortController()
+                inFlightControllers.set(flightKey, pieceCtrl)
                 try {
-                    const result = await fetchSwarmPiece(remotePeerId, sha256, index, range.length, abortCtrl.signal)
-                    if (halted()) return
+                    const pieceSignal = AbortSignal.any([abortCtrl.signal, pieceCtrl.signal])
+                    const result = await fetchSwarmPiece(remotePeerId, sha256, index, range.length, pieceSignal)
+                    if (halted()) {
+                        done.reject(new Error('cancelled'))
+                        return
+                    }
                     if (!result.ok) {
                         swarm.releaseRequest(remotePeerId, index)
                         schedulePump()
@@ -1411,6 +1503,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                     swarm.releaseRequest(remotePeerId, index)
                     if (!halted()) schedulePump()
                     else done.reject(err)
+                } finally {
+                    if (inFlightControllers.get(flightKey) === pieceCtrl) inFlightControllers.delete(flightKey)
                 }
             }
 
@@ -1441,8 +1535,14 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             schedulePump()
 
             tickTimer = setInterval(() => {
-                if (halted()) return
+                if (halted()) {
+                    done.reject(new Error('cancelled'))
+                    return
+                }
                 const expired = swarm.expireTimeouts()
+                for (const { peerId: expPeer, index: expIdx } of expired) {
+                    inFlightControllers.get(`${expPeer}|${expIdx}`)?.abort()
+                }
                 if (expired.length > 0) schedulePump()
                 if (swarm.complete()) {
                     done.resolve()
@@ -1471,7 +1571,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             if (!fullHash || fullHash.digest('hex') !== sha256) {
                 throw new TransferFailure('hash mismatch')
             }
-            await fh.close()
+            entry.finalizing = true
+            await closeEntryFh(entry, fh)
             fh = null
             if (halted()) throw new Error('cancelled')
 
@@ -1482,8 +1583,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
 
             entry.role = 'seed'
             entry.filePath = finalPath
-            entry.fh = null
             entry.pump = null
+            entry.finalizing = false
+            entry.lastActiveAt = swarmNow()
 
             if (isPeerOpen(peerId)) sendLine(peerId, { type: 'file-received', offerId })
             active.delete(t.key)
@@ -1504,10 +1606,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             clearInterval(tickTimer)
             abortCtrl.abort()
             await Promise.allSettled([...inFlightTasks])
-            if (fh) await fh.close().catch(() => {})
             if (entry && swarms.get(sha256) === entry && entry.role === 'leech') {
                 swarms.delete(sha256)
             }
+            if (fh) await closeEntryFh(entry, fh).catch(() => {})
             if (tempCreated) await fsp.unlink(temp).catch(() => {})
             const signalKey = `${offerId}|${peerId}`
             let cancelled
@@ -1543,7 +1645,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             offer.swarm === true &&
             offer.size > 0 &&
             Number.isSafeInteger(offer.pieceSize) &&
-            offer.pieceSize > 0 &&
+            offer.pieceSize >= MIN_SWARM_PIECE_SIZE &&
             offer.size > offer.pieceSize &&
             isSwarmCapable(offer.peerId) &&
             !(store && store.has(offer.sha256, offer.size))
@@ -1561,7 +1663,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         const offer = received.get(offerId)
         if (!store || !offer || offer.state !== 'active') return false
         const t = active.get(`receive|${offerId}|${offer.peerId}`)
-        if (!t || t.finalizing || t.selfCancel || t.peerCancel || t.pause) return false
+        if (!t || t.swarm || t.finalizing || t.selfCancel || t.peerCancel || t.pause) return false
         t.pause = true
         sendLine(offer.peerId, { type: 'file-pause', offerId })
         abortStream(t.stream, 'Transfer paused')
@@ -1722,7 +1824,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             received.set(offerId, { offerId, peerId, name, size, sha256, flow: control.flow === 1,
                 retry: control.retry === 1 && !rich.attachmentId, ...rich,
                 swarm: control.swarm === 1,
-                pieceSize: Number.isSafeInteger(control.pieceSize) && control.pieceSize > 0 ? control.pieceSize : null,
+                pieceSize: Number.isSafeInteger(control.pieceSize) && control.pieceSize >= MIN_SWARM_PIECE_SIZE ? control.pieceSize : null,
                 state: 'offered', expiresAt: Date.now() + OFFER_TTL_MS,
                 ...(resume ? { resumeOf: retryOf } : {}) })
             // The user asked for this attempt with Resume. It needs no second accept.
@@ -1813,6 +1915,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             if (entry.swarm.removePeer(peerId) && entry.role === 'leech') entry.pump?.()
         }
         for (const request of requests) if (request.peerId === peerId) abortStream(request.stream, 'peer left')
+        for (const request of swarmStreams) if (request.peerId === peerId) abortStream(request.stream, 'peer left')
         for (const t of active.values()) {
             if (t.peerId !== peerId || t.finalizing) continue
             if (t.direction === 'receive') {
@@ -1839,10 +1942,28 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
     }
 
     function noteSwarmSendProgress(sha256, peerId) {
+        const uploaded = swarms.get(sha256)?.uploadedTo.get(peerId) ?? 0
         for (const own of ownOffers.values()) {
             if (own.swarm && own.sha256 === sha256 && own.targets.has(peerId)) {
-                events.emit('file-progress', { offerId: own.offerId, peerId, direction: 'send', bytes: 0, size: own.size })
+                events.emit('file-progress', {
+                    offerId: own.offerId,
+                    peerId,
+                    direction: 'send',
+                    bytes: Math.min(uploaded, own.size),
+                    size: own.size
+                })
             }
+        }
+    }
+
+    async function writeSwarmResponse(stream, chunks, timeoutMs) {
+        const timer = setTimeout(() => abortStream(stream, 'Swarm response timed out'), timeoutMs)
+        timer.unref?.()
+        try {
+            await stream.sink(chunks)
+            await stream.close()
+        } finally {
+            clearTimeout(timer)
         }
     }
 
@@ -1855,8 +1976,11 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
 
         const replyError = async reason => {
             try {
-                await stream.sink([Buffer.from(JSON.stringify({ ok: false, reason }) + '\n')])
-                await stream.close()
+                await writeSwarmResponse(
+                    stream,
+                    [Buffer.from(JSON.stringify({ ok: false, reason }) + '\n')],
+                    Math.min(fileOpenTimeout, fileIdleTimeout)
+                )
             } catch { abortStream(stream, reason) }
         }
 
@@ -1888,8 +2012,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 pieceHashes: entry.pieceHashes,
                 bitfield: Buffer.from(entry.swarm.haveBitfield()).toString('base64')
             }
-            await stream.sink([Buffer.from(JSON.stringify(payload) + '\n')])
-            await stream.close()
+            entry.lastActiveAt = swarmNow()
+            await writeSwarmResponse(stream, [Buffer.from(JSON.stringify(payload) + '\n')], fileIdleTimeout)
             noteSwarmSendProgress(sha256, peerId)
             return
         }
@@ -1900,17 +2024,25 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 await replyError('missing')
                 return
             }
-            if (!entry.swarm.reserveSeed(peerId)) {
+            if (entry.finalizing || !entry.swarm.reserveSeed(peerId)) {
                 await replyError('busy')
                 return
             }
             let fh = null
+            let usingSharedFh = false
             try {
                 const { start, length } = pieceRange(index, entry.size, entry.pieceSize)
                 let buf
-                if (entry.fh) {
-                    buf = await readAt(entry.fh, length, start)
+                const sharedFh = entry.fh
+                if (sharedFh) {
+                    entry.fhReaders++
+                    usingSharedFh = true
+                    buf = await readAt(sharedFh, length, start)
                 } else {
+                    if (entry.finalizing) {
+                        await replyError('busy')
+                        return
+                    }
                     fh = await fsp.open(entry.filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
                     if (entry.originalMeta && !matchesOriginal(await fh.stat(), entry.originalMeta)) {
                         await replyError('changed')
@@ -1919,11 +2051,18 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                     buf = await readAt(fh, length, start)
                 }
                 const header = Buffer.from(JSON.stringify({ ok: true, index, length }) + '\n')
-                await stream.sink([header, buf])
-                await stream.close()
+                await writeSwarmResponse(stream, [header, buf], fileIdleTimeout)
+                entry.lastActiveAt = swarmNow()
                 entry.uploadedTo.set(peerId, (entry.uploadedTo.get(peerId) ?? 0) + length)
                 noteSwarmSendProgress(sha256, peerId)
             } finally {
+                if (usingSharedFh) {
+                    entry.fhReaders--
+                    if (entry.fhReaders === 0 && entry.fhDrained) {
+                        entry.fhDrained.resolve()
+                        entry.fhDrained = null
+                    }
+                }
                 entry.swarm.releaseSeed(peerId)
                 await fh?.close().catch(() => {})
             }
@@ -1935,11 +2074,16 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
 
     function handleSwarmStream({ stream, connection }) {
         const peerId = connection.remotePeer.toString()
-        if (stopping || !fileSwarm || !isPeerOpen(peerId)) {
+        if (stopping || !fileSwarm || !isPeerOpen(peerId) ||
+            swarmStreams.size >= MAX_SWARM_STREAMS || countForPeer(swarmStreams, peerId) >= MAX_SWARM_STREAMS_PER_PEER) {
             abortStream(stream, 'Swarm request not admitted')
             return
         }
-        serveSwarm(stream, peerId).catch(() => abortStream(stream, 'Swarm stream ended'))
+        const req = { peerId, stream, promise: null }
+        swarmStreams.add(req)
+        req.promise = serveSwarm(stream, peerId)
+            .catch(() => abortStream(stream, 'Swarm stream ended'))
+            .finally(() => swarmStreams.delete(req))
     }
 
     function handleStream({ stream, connection }) {
@@ -1961,6 +2105,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         for (const offerId of retryRequests.keys()) finishRetry(offerId)
         const waits = []
         for (const request of requests) {
+            abortStream(request.stream, 'Node stopped')
+            waits.push(request.promise)
+        }
+        for (const request of swarmStreams) {
             abortStream(request.stream, 'Node stopped')
             waits.push(request.promise)
         }

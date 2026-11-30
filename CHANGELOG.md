@@ -9,6 +9,15 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **File-swarm and partial-store reliability fixes** (`src/network/file-transfer.mjs`, `src/network/partial-store.mjs`):
+  - Fixed `receiveSwarm` cancellation, peer `file-cancel`, and `stop()` hangs by rejecting `done` on abort/halt, aborting per-piece streams on `expireTimeouts()`, and having `pauseFile` return `false` on swarmed downloads.
+  - Added read/idle deadlines (`pieceTimeoutMs`, `fileIdleTimeout`) to `readSwarmManifest`, `fetchSwarmPiece`, and `serveSwarm` (`writeSwarmResponse`) so stalled seeders abort cleanly.
+  - Added `fhReaders` / `fhDrained` and `finalizing` coordination (`closeEntryFh`) so `serveSwarm` never reads a closed `entry.fh` (`EBADF`) during `receiveSwarm` finalization.
+  - Enforced `pieceSize >= 16384` in `handleControl` and `acceptFile`, bounded `handleSwarmStream` (`MAX_SWARM_STREAMS = 64`, `MAX_SWARM_STREAMS_PER_PEER = 8`) with `peerLeft`/`stop()` abort, added `pruneSwarms` eviction (`maxSwarms`, `seedTtlMs`), and reported actual uploaded bytes in `noteSwarmSendProgress`.
+  - Updated `writeMeta` in `partial-store.mjs` to write to a unique `.tmp` file and `rename` atomically so interrupted writes do not delete `.part` files on `load()`.
+  - Added failing-first tests in `test/file-swarm-transfer.test.mjs` and `test/partial-store.test.mjs`.
+  - Verified (`127.0.0.1`): `node --test test/file-swarm-transfer.test.mjs test/file-swarm.test.mjs test/file-transfer.test.mjs test/partial-store.test.mjs` (`58` pass, `0` fail); `npm test` (`1470` tests: `1438` pass, `18` skipped, `14` fail — `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also failing on `origin/main` `0dc80e9e`, and `6` parallel-load timeouts in `test/music-fanout-streams.test.mjs`, `test/music-relay.test.mjs`, and `test/upnp.test.mjs` that passed `30`/`30` when run alone).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.
