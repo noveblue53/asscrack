@@ -144,11 +144,47 @@ function fillMessageText(span, text) {
     window.chatLinks?.apply(span);
 }
 
+function setMessageEdited(item, edited) {
+    if (!item) return;
+    item.classList.toggle('edited', edited);
+    const bubble = item.querySelector('.bubble-text');
+    if (!bubble) return;
+    const existing = bubble.querySelector('.edited-tag');
+    if (edited) {
+        if (!existing) {
+            const tag = document.createElement('span');
+            tag.className = 'edited-tag';
+            tag.textContent = '(edited)';
+            const timeSpan = bubble.querySelector('.time');
+            if (timeSpan) bubble.insertBefore(tag, timeSpan);
+            else bubble.append(tag);
+        }
+    } else if (existing) {
+        existing.remove();
+    }
+}
+
+function setMessageDeleted(item) {
+    if (!item) return;
+    item.classList.remove('edited');
+    item.classList.add('deleted');
+    const bubble = item.querySelector('.bubble-text');
+    if (!bubble) return;
+    bubble.querySelector('.edited-tag')?.remove();
+    bubble.querySelector('.btn-quote')?.remove();
+    bubble.querySelector('.edit-input')?.remove();
+    const textSpan = bubble.querySelector('.text');
+    if (textSpan) {
+        textSpan.hidden = false;
+        textSpan.textContent = 'Message deleted';
+    }
+}
+
 // A message line: <li><span.from/><span.bubble-text><span.text/><span.time/><button.btn-quote/></span></li>.
 // Use textContent only for peer text. The class "own" is for a line of this user.
 // id: the network message id (data-id). An optimistic own line has no id.
 // peerId: the peer ID of the sender (data-peer-id), when it is known. A history line has no peer ID.
-function makeMessageItem(from, text, time, own = false, id = null, peerId = null) {
+function makeMessageItem(from, text, time, own = false, id = null, peerId = null, meta = null) {
     const item = document.createElement('li');
     if (id !== null && id !== undefined && id !== '') item.dataset.id = String(id);
     if (typeof peerId === 'string' && peerId) item.dataset.peerId = peerId;
@@ -179,6 +215,8 @@ function makeMessageItem(from, text, time, own = false, id = null, peerId = null
     bubble.append(textSpan, timeSpan, quoteButton);
     item.append(fromSpan, bubble);
     item.dataset.time = String(Number(time) || 0);
+    if (meta?.deleted) setMessageDeleted(item);
+    else if (meta?.edited) setMessageEdited(item, true);
     return item;
 }
 
@@ -284,32 +322,32 @@ const shownMessageIds = new Set();
 
 // Add a line at the end. Returns the new <li>, or null when the id is already shown.
 // The caller calls window.reading.beforeChange() and afterChange() around it.
-function addMessage(from, text, time, own = false, id = null, peerId = null, channelId = 'general', attachment = null) {
+function addMessage(from, text, time, own = false, id = null, peerId = null, channelId = 'general', attachment = null, meta = null) {
     if (id !== null && id !== undefined && id !== '') {
         if (shownMessageIds.has(String(id))) return null;
         shownMessageIds.add(String(id));
     }
-    const item = makeMessageItem(from, text, time, own, id, peerId);
+    const item = makeMessageItem(from, text, time, own, id, peerId, meta);
     const list = window.roomChannels?.listFor(channelId) ?? messageList;
     list.appendChild(item);
     // Gap D6: a day row before the line when the day changed.
     window.transcriptNotes?.placed(list, item);
     groupWithPrevious(item);
-    if (attachment) window.chatAttachments?.decorate(item, attachment, own);
-    window.wordleUi?.decorateMessage?.(item, text);
+    if (attachment && !meta?.deleted) window.chatAttachments?.decorate(item, attachment, own);
+    if (!meta?.deleted) window.wordleUi?.decorateMessage?.(item, text);
     return item;
 }
 
 // Put a history line before the first line that is newer. Equal times keep the arrival sequence.
 // Returns the new <li>, or null when the id is already shown.
 // own: true or false for a saved line (milestone 6). null: a line with the name of this user is an own line.
-function insertMessage(from, text, time, id = null, own = null, channelId = 'general', attachment = null) {
+function insertMessage(from, text, time, id = null, own = null, channelId = 'general', attachment = null, meta = null) {
     if (id !== null && id !== undefined && id !== '') {
         if (shownMessageIds.has(String(id))) return null;
         shownMessageIds.add(String(id));
     }
     // A history line has no peer ID: a line with the name of this user shows as an own line.
-    const item = makeMessageItem(from, text, time, typeof own === 'boolean' ? own : String(from ?? '') === ownName, id);
+    const item = makeMessageItem(from, text, time, typeof own === 'boolean' ? own : String(from ?? '') === ownName, id, null, meta);
     const t = Number(item.dataset.time);
     const list = window.roomChannels?.listFor(channelId) ?? messageList;
     const items = Array.from(list.children);
@@ -664,6 +702,18 @@ window.asscrack.onMessage(data => {
     }
     window.reading.afterChange(state);
 });
+window.asscrack.onMessageOp?.(data => {
+    if (!data || typeof data.id !== 'string') return;
+    const item = Array.from(document.querySelectorAll('li[data-id]')).find(li => li.dataset.id === data.id);
+    if (!item || item.classList.contains('deleted')) return;
+    if (data.op === 'delete') {
+        setMessageDeleted(item);
+    } else if (data.op === 'edit' && typeof data.text === 'string') {
+        const textSpan = item.querySelector('.text');
+        if (textSpan) fillMessageText(textSpan, data.text);
+        setMessageEdited(item, true);
+    }
+});
 // A history event can come more than one time (each host election, each new session). Only lines with an id
 // that is not shown go in. History lines are not unread. The first history with lines on an empty list
 // starts at the newest line. A later history keeps the reading position.
@@ -677,7 +727,8 @@ window.asscrack.onHistory(data => {
     let added = 0;
     for (const line of lines) {
         // M1 (P10a): a line of a device that this computer does not know is never an own line, and it gets a mark.
-        const item = insertMessage(line.from, line.text, line.time, line.id, line.unverified === true ? false : null, line.channelId, line.attachment);
+        const item = insertMessage(line.from, line.text, line.time, line.id, line.unverified === true ? false : null, line.channelId, line.attachment,
+            { edited: line.edited === true, deleted: line.deleted === true });
         if (!item) continue;
         added++;
         if (line.unverified === true) markUnverified(item);
@@ -1982,8 +2033,62 @@ if (hasApi('onMediaSaved')) {
 }
 
 function copyMessageText(row) {
-    if (!row || row.parentElement !== messageList) return false;
+    if (!row || row.parentElement !== messageList || row.classList.contains('deleted')) return false;
     return copyToClipboard(row.querySelector('.text')?.textContent ?? '', 'Message copied.');
+}
+
+function startEditMessage(row) {
+    if (!row || !row.dataset.id || !row.classList.contains('own') || row.classList.contains('deleted') || row.classList.contains('local-only')) return false;
+    const bubble = row.querySelector('.bubble-text');
+    const textSpan = bubble?.querySelector('.text');
+    if (!bubble || !textSpan) return false;
+    const existing = bubble.querySelector('.edit-input');
+    if (existing) { existing.focus(); return true; }
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'edit-input';
+    input.value = textSpan.textContent ?? '';
+    textSpan.hidden = true;
+    bubble.insertBefore(input, textSpan);
+    input.focus();
+    input.select();
+    let done = false;
+    const cancel = () => {
+        if (done) return;
+        done = true;
+        input.remove();
+        textSpan.hidden = false;
+    };
+    const commit = async () => {
+        if (done) return;
+        const nextText = input.value;
+        if (!nextText.trim()) { cancel(); return; }
+        done = true;
+        try {
+            await window.asscrack.editMessage(row.dataset.id, nextText);
+            fillMessageText(textSpan, nextText);
+            setMessageEdited(row, true);
+        } catch (err) {
+            showNotice(err?.message || 'Could not edit message.');
+        } finally {
+            input.remove();
+            textSpan.hidden = false;
+        }
+    };
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); commit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    });
+    input.addEventListener('blur', cancel);
+    return true;
+}
+
+function deleteOwnMessage(row) {
+    if (!row || !row.dataset.id || !row.classList.contains('own') || row.classList.contains('deleted') || row.classList.contains('local-only')) return false;
+    window.asscrack.deleteMessage(row.dataset.id)
+        .then(() => setMessageDeleted(row))
+        .catch(err => showNotice(err?.message || 'Could not delete message.'));
+    return true;
 }
 
 // The image fields of a message row (menu.js): image, copyImage (a preview is shown), original (on this computer).
@@ -2007,7 +2112,9 @@ function rowInfo(row) {
             diag: window.diagnosticsUi?.canAsk(buddyId(row)) === true };
     }
     if (row.parentElement === messageList && !row.classList.contains('file-card')) {
-        return { kind: 'message', details: Boolean(row.querySelector('.text')), inspect: Boolean(window.peerInspector && peerItems.has(row.dataset.peerId)), quotable: selfLine !== null && row.querySelector('.text') !== null, localOnly: row.classList.contains('local-only'), link: Boolean(window.chatLinks?.firstLink(row)), ...imageInfo(row) };
+        if (row.classList.contains('deleted')) return { kind: 'message', deleted: true };
+        const ownEditable = row.classList.contains('own') && Boolean(row.dataset.id) && !row.classList.contains('local-only');
+        return { kind: 'message', ownEditable, details: Boolean(row.querySelector('.text')), inspect: Boolean(window.peerInspector && peerItems.has(row.dataset.peerId)), quotable: selfLine !== null && row.querySelector('.text') !== null, localOnly: row.classList.contains('local-only'), link: Boolean(window.chatLinks?.firstLink(row)), ...imageInfo(row) };
     }
     // G6: a voice channel row (voice-channels-ui.js).
     if (row.parentElement?.id === 'voice-channel-list') return window.voiceChannels?.rowInfo(row) ?? null;
@@ -2047,6 +2154,8 @@ function runRowAction(action, row) {
         case 'watch-screen': return Boolean(buddyId(row) && window.screenView?.watch(buddyId(row)));
         case 'show-on-map': return showBuddyOnMap(buddyId(row));
         case 'copy-message': return copyMessageText(row);
+        case 'edit-message': return startEditMessage(row);
+        case 'delete-message': return deleteOwnMessage(row);
         case 'open-link': return window.chatLinks?.openFirst(row) ?? false;
         case 'view-image': return window.chatMedia?.viewImage?.(row) ?? false;
         case 'copy-image': return copyChatImage(row);

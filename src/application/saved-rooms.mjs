@@ -326,6 +326,18 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
             source: 'send', peerId: null, channelId: record.channelId, attachment: record.attachment });
     }
 
+    function recordEdit(id, text, peerId) {
+        if (!active || !active.keepHistory || !archive || !id) return false;
+        try { return archive.editMessage(active.roomId, id, text, peerId === undefined ? {} : { peerId }); }
+        catch (err) { log('WARN', `Saved edit not written: ${errText(err)}`); return false; }
+    }
+
+    function recordDelete(id, peerId) {
+        if (!active || !active.keepHistory || !archive || !id) return false;
+        try { return archive.deleteMessage(active.roomId, id, peerId === undefined ? {} : { peerId }); }
+        catch (err) { log('WARN', `Saved delete not written: ${errText(err)}`); return false; }
+    }
+
     function emit(type, data) {
         if (!notify) return;
         try { notify(type, data); } catch (err) { log('WARN', `Saved rooms notify failed: ${errText(err)}`); }
@@ -340,6 +352,11 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
                 source: 'live', peerId: data.peerId ?? null, channelId: data.channelId, attachment: data.attachment });
             if (r.saved) emit('line-saved', { id: data.id });
             else if (r.saveError) emit('save-failed', { id: data.id, reason: r.saveError });
+        });
+        node.events.on('message-op', data => {
+            if (!data || node !== attachedNode) return;
+            if (data.op === 'edit') recordEdit(data.id, data.text, data.peerId);
+            else if (data.op === 'delete') recordDelete(data.id, data.peerId);
         });
     }
 
@@ -510,7 +527,7 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
     }
 
     return {
-        open, notes, saveNote, rememberDownload, getDownload, rememberThumbnail, getThumbnail, clearThumbnails, messageCard, ownCard, status, unlock, lines, getRoom, loadChannels, persistChannels, loadVoiceChannels, persistVoiceChannels, prepareReplay, releaseReplay, afterLogin, recordSend, attachNode, setKeepHistory, setUserName, clear, forget, activeInfo,
+        open, notes, saveNote, rememberDownload, getDownload, rememberThumbnail, getThumbnail, clearThumbnails, messageCard, ownCard, status, unlock, lines, getRoom, loadChannels, persistChannels, loadVoiceChannels, persistVoiceChannels, prepareReplay, releaseReplay, afterLogin, recordSend, recordEdit, recordDelete, attachNode, setKeepHistory, setUserName, clear, forget, activeInfo,
         deviceIdentity, isProtectedRoom, persistMembership, leave, close, active: () => active, friendArchive, isFriendRoom
     };
 }

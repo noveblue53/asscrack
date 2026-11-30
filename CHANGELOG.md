@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Edit and delete for own chat messages** (`src/network/node.mjs`, `src/network/history.mjs`, `src/application/room-archive.mjs`, `src/application/saved-rooms.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/menu.js`, `src/application/renderer.js`, `src/application/saved-rooms-ui.js`, `src/application/styles.css`, `test/message-edit-delete.test.mjs`):
+  - Added owner-only `editMessage` / `deleteMessage` (`message-op` wire control frames) with cross-peer spoofing rejection, `(edited)` tags, `Message deleted` tombstones, inline edit input, and `room-archive.mjs` persistence.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/message-edit-delete.test.mjs test/room-archive.test.mjs test/preload-bridge.test.mjs` (`66` pass, `0` fail).
+
 - **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs test/voice-gate.test.mjs test/preload-bridge.test.mjs` (`36` pass, `0` fail).

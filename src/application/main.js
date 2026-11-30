@@ -87,7 +87,7 @@ Menu.setApplicationMenu(null);
 protocol.registerSchemesAsPrivileged([{ scheme: 'room-media', privileges: {
     standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true
 } }, { scheme: APP_SCHEME, privileges: APP_PRIVILEGES }, { scheme: MUSIC_SCHEME, privileges: MUSIC_PRIVILEGES }]);
-const EVENTS = ['channels', 'peer-discovered', 'peer-joined', 'peer-left', 'message', 'history', 'voice-state', 'voice-roster', 'host-changed', 'peer-name',
+const EVENTS = ['channels', 'peer-discovered', 'peer-joined', 'peer-left', 'message', 'message-op', 'history', 'voice-state', 'voice-roster', 'host-changed', 'peer-name',
     'file-offer', 'file-retried', 'file-progress', 'file-done', 'file-failed', 'file-refused', 'file-cancelled', 'topology', 'full-node', 'full-node-addrs',
     'voice-frame', 'connection', 'dial-failed', 'upnp', 'dialback', 'presence', 'topic', 'voice-channels',
     // P7b: pause and resume of a received file (P7a). The Partial objects have no path.
@@ -2107,6 +2107,18 @@ handleRoomIpc('asscrack:send', (_event, text, channelId) => {
         peerId: node.peerId
     });
     return saved;
+});
+handleRoomIpc('asscrack:edit-message', (_event, id, text) => {
+    if (!node) throw new Error('Not logged in');
+    const result = node.editMessage(String(id ?? ''), String(text ?? ''));
+    try { savedRooms?.recordEdit(result.id, result.text); } catch { /* archive errors do not block */ }
+    return result;
+});
+handleRoomIpc('asscrack:delete-message', (_event, id) => {
+    if (!node) throw new Error('Not logged in');
+    const result = node.deleteMessage(String(id ?? ''));
+    try { savedRooms?.recordDelete(result.id); } catch { /* archive errors do not block */ }
+    return result;
 });
 
 function archiveSend(record) {

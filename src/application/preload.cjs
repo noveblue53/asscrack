@@ -186,10 +186,13 @@ contextBridge.exposeInMainWorld('asscrack', {
     onChannels: listen('asscrack:channels'),
     createChannel: name => ipcRenderer.invoke('asscrack:create-channel', name),
     send: (text, channelId) => ipcRenderer.invoke('asscrack:send', text, channelId),
+    editMessage: (id, text) => ipcRenderer.invoke('asscrack:edit-message', String(id ?? ''), String(text ?? '')),
+    deleteMessage: id => ipcRenderer.invoke('asscrack:delete-message', String(id ?? '')),
     onPeerDiscovered: listen('asscrack:peer-discovered'),
     onPeerJoined: listen('asscrack:peer-joined'),
     onPeerLeft: listen('asscrack:peer-left'),
     onMessage: listen('asscrack:message'),
+    onMessageOp: listen('asscrack:message-op'),
     onHistory: listen('asscrack:history'),
     setVoice: state => ipcRenderer.invoke('asscrack:set-voice', state),
     // G6: the voice channels of the room: { owner, editable, seq, channels: [{ id, name }] }.

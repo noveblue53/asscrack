@@ -309,6 +309,38 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     const stopUpdateShare = updateSpread.subscribe(() => updateSpread.share(sessions.values()))
     const history = createHistory()
     const ownMessageIds = new Set()
+    const messageSenders = new Map()
+    const deletedMessageIds = new Set()
+    const SENDER_TRACK_LIMIT = HISTORY_LIMIT * 4
+    const rememberSender = (id, peerId) => {
+        if (!messageSenders.has(id)) messageSenders.set(id, peerId)
+        while (messageSenders.size > SENDER_TRACK_LIMIT) messageSenders.delete(messageSenders.keys().next().value)
+    }
+    const markDeletedId = id => {
+        deletedMessageIds.add(id)
+        while (deletedMessageIds.size > SENDER_TRACK_LIMIT) deletedMessageIds.delete(deletedMessageIds.values().next().value)
+    }
+    const canModifyMessage = (peerId, id) => {
+        if (ownMessageIds.has(id) || (membership && deviceOfMessage(id) === membership.id)) return false
+        if (messageSenders.has(id)) return messageSenders.get(id) === peerId
+        return membership ? memberMessageId(peerId, id) : false
+    }
+    function handleMessageOp(peerId, control) {
+        if (control.v !== 1 || typeof control.id !== 'string' || !control.id || Buffer.byteLength(control.id) > 128) return
+        if (control.op !== 'edit' && control.op !== 'delete') return
+        if (!canModifyMessage(peerId, control.id)) return
+        if (control.op === 'edit') {
+            if (typeof control.text !== 'string' || deletedMessageIds.has(control.id)) return
+            if (Buffer.byteLength(memberName(peerId)) + Buffer.byteLength(control.text) > MAX_MESSAGE_BYTES) return
+            history.edit(control.id, control.text)
+            events.emit('message-op', { op: 'edit', id: control.id, text: control.text, peerId })
+        } else {
+            if (deletedMessageIds.has(control.id)) return
+            markDeletedId(control.id)
+            history.markDeleted(control.id)
+            events.emit('message-op', { op: 'delete', id: control.id, peerId })
+        }
+    }
     const HISTORY_KEEP_MS = 10000
     // Up to one replay window per peer, in case history arrives just before host acceptance.
     const pendingHistory = new Map()
@@ -1376,12 +1408,14 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                         control.v === 1 && channels.known(control.message?.channelId) && validHistoryItem(control.message) &&
                         memberMessageId(peerId, control.message.id)) {
                         const { id, text, time, channelId } = control.message
+                        rememberSender(id, peerId)
                         const record = attachments.remember({ peerId, id, from: memberName(peerId), text, time, channelId,
                             attachment: control.message.attachment }, peerId)
                         if (history.add(record)) events.emit('message', record)
                         events.emit('live', record)
                         failoverChat()
                     }
+                    else if (control.type === 'message-op' && sessions.get(peerId) === session) handleMessageOp(peerId, control)
                     else if (control.type === 'attachment' && sessions.get(peerId) === session) attachments.handle(peerId, control).catch(() => {})
                     else if (control.type === 'shelf' && sessions.get(peerId) === session) shelf.handle(peerId, session, control).catch(() => {})
                     else if (control.type === 'whisper') whispers.handle(peerId, session, control)
@@ -1517,6 +1551,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 }
                 const message = parseMessage(line, peerId)
                 if (message && memberMessageId(peerId, message.id)) {
+                    rememberSender(message.id, peerId)
                     message.from = memberName(peerId)
                     attachments.remember(message, peerId)
                     if (sessions.get(peerId) === session) typing.remove(peerId)
@@ -2961,6 +2996,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         if (count > 0) {
             history.add(message)
             ownMessageIds.add(message.id)
+            rememberSender(message.id, selfId)
             if (ownMessageIds.size > HISTORY_LIMIT) {
                 for (const oid of ownMessageIds) if (!history.has(oid)) ownMessageIds.delete(oid)
             }
@@ -2968,6 +3004,40 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         }
         typing.edited(false)
         return { ...message, accepted: count }
+    }
+
+    function sendMessageOp(payload) {
+        const line = JSON.stringify(payload)
+        let count = 0
+        for (const [peerId, session] of sessions) if (memberAllowed(peerId) && session.send(line)) count++
+        return count
+    }
+
+    function editMessage(id, text) {
+        if (membership?.revoked(membership.id)) throw new Error('This device has been removed from the room')
+        if (typeof id !== 'string' || !id) throw new TypeError('Message id must be a non-empty string')
+        if (typeof text !== 'string') throw new TypeError('Message text must be a string')
+        if (Buffer.byteLength(senderName) + Buffer.byteLength(text) > MAX_MESSAGE_BYTES) {
+            throw new RangeError(`Message and sender name exceed ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
+        }
+        const isOwner = ownMessageIds.has(id) || (membership && deviceOfMessage(id) === membership.id)
+        if (!isOwner) throw new Error('Only the original sender can edit this message')
+        if (deletedMessageIds.has(id)) throw new Error('Deleted messages cannot be edited')
+        const accepted = sendMessageOp({ type: 'message-op', v: 1, op: 'edit', id, text })
+        history.edit(id, text)
+        return { op: 'edit', id, text, accepted }
+    }
+
+    function deleteMessage(id) {
+        if (membership?.revoked(membership.id)) throw new Error('This device has been removed from the room')
+        if (typeof id !== 'string' || !id) throw new TypeError('Message id must be a non-empty string')
+        const isOwner = ownMessageIds.has(id) || (membership && deviceOfMessage(id) === membership.id)
+        if (!isOwner) throw new Error('Only the original sender can delete this message')
+        if (deletedMessageIds.has(id)) return { op: 'delete', id, accepted: 0 }
+        const accepted = sendMessageOp({ type: 'message-op', v: 1, op: 'delete', id })
+        markDeletedId(id)
+        history.markDeleted(id)
+        return { op: 'delete', id, accepted }
     }
 
     return {
@@ -3086,6 +3156,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         attachmentAvailable: attachments.available, attachmentDescriptor: attachments.descriptor,
         attachmentSourceOnline: attachments.sourceOnline,
         sendRecord,
+        editMessage,
+        deleteMessage,
         readyCheck: ready.state, openReady: ready.open, voteReady: ready.vote, closeReady: ready.close, resetReady: ready.reset,
         wordleState: wordle.state, wordleSync: wordle.sync, wordleGuess: wordle.guess, wordleMarkShared: wordle.markShared,
         setTyping: active => { if (!stopped && !selfIdle && typeof active === 'boolean') typing.edited(active) },

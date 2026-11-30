@@ -118,12 +118,20 @@ CREATE TABLE IF NOT EXISTS room_notes(room_id TEXT NOT NULL REFERENCES rooms(roo
 CREATE INDEX IF NOT EXISTS room_note_order ON room_notes(room_id, time);
 CREATE TRIGGER IF NOT EXISTS remove_general_attachment AFTER DELETE ON messages BEGIN
   DELETE FROM message_attachments WHERE room_id=OLD.room_id AND msg_id=OLD.msg_id;
+  DELETE FROM message_state WHERE room_id=OLD.room_id AND msg_id=OLD.msg_id;
 END;
 CREATE TRIGGER IF NOT EXISTS remove_channel_attachment AFTER DELETE ON channel_messages BEGIN
   DELETE FROM message_attachments WHERE room_id=OLD.room_id AND msg_id=OLD.msg_id;
+  DELETE FROM message_state WHERE room_id=OLD.room_id AND msg_id=OLD.msg_id;
 END;
+CREATE TABLE IF NOT EXISTS message_state(room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+  msg_id TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(room_id, msg_id));
 CREATE VIEW IF NOT EXISTS archived_messages AS
-  SELECT p.*, a.descriptor FROM public_messages p LEFT JOIN message_attachments a USING(room_id,msg_id);
+  SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted
+  FROM public_messages p
+  LEFT JOIN message_attachments a USING(room_id,msg_id)
+  LEFT JOIN message_state s USING(room_id,msg_id);
 -- G7a: the friends. Each friend is a saved protected 2-person room (rooms row) with one row here. The private
 -- messages are in messages under the room ID of the friend room. state: 'active' or 'removed-you'.
 CREATE TABLE IF NOT EXISTS friends(room_id TEXT PRIMARY KEY REFERENCES rooms(room_id) ON DELETE CASCADE,
@@ -195,7 +203,10 @@ function mapFriend(r) {
 function mapRow(r) {
   return {
     id: r.msg_id, from: r.sender, text: r.body, time: r.time, own: r.own === 1, source: r.source,
-    peerId: r.peer_id, ...(r.channel_id ? { channelId: r.channel_id } : {}), ...readAttachment(r.descriptor),
+    peerId: r.peer_id, ...(r.channel_id ? { channelId: r.channel_id } : {}),
+    ...(r.edited === 1 ? { edited: true } : {}),
+    ...(r.deleted === 1 ? { deleted: true } : {}),
+    ...readAttachment(r.descriptor),
   };
 }
 
@@ -492,6 +503,12 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         if (!roomColumns.some(column => column.name === 'admission')) {
           handle.exec("ALTER TABLE rooms ADD COLUMN admission TEXT NOT NULL DEFAULT 'legacy'");
         }
+        handle.exec(`DROP VIEW IF EXISTS archived_messages;
+          CREATE VIEW archived_messages AS
+            SELECT p.*, a.descriptor, COALESCE(s.edited, 0) AS edited, COALESCE(s.deleted, 0) AS deleted
+            FROM public_messages p
+            LEFT JOIN message_attachments a USING(room_id,msg_id)
+            LEFT JOIN message_state s USING(room_id,msg_id);`);
         handle.pragma('user_version=3');
       })();
     } catch {
@@ -890,15 +907,63 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         throw err;
       }
     },
+    editMessage(roomId, msgId, text, { peerId } = {}) {
+      const d = need();
+      const body = String(text);
+      const id = String(msgId);
+      const updated = d.transaction(() => {
+        const row = d.prepare('SELECT sender, own, peer_id, channel_id, descriptor, deleted FROM archived_messages WHERE room_id=? AND msg_id=?')
+          .get(roomId, id);
+        if (!row || row.deleted === 1) return false;
+        if (peerId !== undefined && (row.own === 1 || row.peer_id !== peerId)) return false;
+        const size = Buffer.byteLength(body) + Buffer.byteLength(row.sender ?? '') + Buffer.byteLength(row.descriptor ?? '');
+        if (size > lim.maxRowBytes) {
+          const err = new RangeError(`editMessage: row is ${size} bytes, limit ${lim.maxRowBytes}`);
+          err.code = 'row-too-large';
+          throw err;
+        }
+        const table = row.channel_id !== null ? 'channel_messages' : 'messages';
+        d.prepare(`UPDATE ${table} SET body=? WHERE room_id=? AND msg_id=?`).run(body, roomId, id);
+        d.prepare(`INSERT INTO message_state(room_id, msg_id, edited, deleted) VALUES(?, ?, 1, 0)
+          ON CONFLICT(room_id, msg_id) DO UPDATE SET edited=1`).run(roomId, id);
+        return true;
+      }).immediate();
+      if (updated) usageCache.delete(roomId);
+      return updated;
+    },
+    deleteMessage(roomId, msgId, { peerId } = {}) {
+      const d = need();
+      const id = String(msgId);
+      const updated = d.transaction(() => {
+        const row = d.prepare('SELECT own, peer_id, channel_id, deleted FROM archived_messages WHERE room_id=? AND msg_id=?')
+          .get(roomId, id);
+        if (!row || row.deleted === 1) return false;
+        if (peerId !== undefined && (row.own === 1 || row.peer_id !== peerId)) return false;
+        const table = row.channel_id !== null ? 'channel_messages' : 'messages';
+        d.prepare(`UPDATE ${table} SET body='' WHERE room_id=? AND msg_id=?`).run(roomId, id);
+        d.prepare('DELETE FROM message_attachments WHERE room_id=? AND msg_id=?').run(roomId, id);
+        d.prepare(`INSERT INTO message_state(room_id, msg_id, edited, deleted) VALUES(?, ?, 0, 1)
+          ON CONFLICT(room_id, msg_id) DO UPDATE SET edited=0, deleted=1`).run(roomId, id);
+        return true;
+      }).immediate();
+      if (updated) usageCache.delete(roomId);
+      return updated;
+    },
     replayMessages(roomId) {
       // Only the public live/send rows in the v2 archive can go on the wire. Read newest first so an
       // older installation's non-shareable record cannot displace one of the newest eligible 200.
-      const rows = need().prepare(`SELECT msg_id AS id, sender AS "from", body AS text, time, channel_id AS channelId, descriptor
+      const rows = need().prepare(`SELECT msg_id AS id, sender AS "from", body AS text, time, channel_id AS channelId, descriptor, edited, deleted
         FROM archived_messages WHERE room_id = ? AND ((source = 'live' AND own = 0) OR (source = 'send' AND own = 1))
         ORDER BY time DESC, msg_id DESC`).iterate(roomId);
       const messages = [];
-      for (const { descriptor, ...row } of rows) {
-        Object.assign(row, readAttachment(descriptor));
+      for (const { descriptor, edited, deleted, ...row } of rows) {
+        if (deleted === 1) {
+          row.deleted = true;
+          row.text = '';
+        } else {
+          Object.assign(row, readAttachment(descriptor));
+          if (edited === 1) row.edited = true;
+        }
         if (row.channelId === null) delete row.channelId;
         if (validHistoryItem(row)) messages.push(row);
         if (messages.length === HISTORY_LIMIT) break;
