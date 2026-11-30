@@ -6,8 +6,8 @@ import { isDesktopFrame, lockDesktopNavigation } from './desktop-boundary.mjs';
 import { fitWindowBounds, readWindowBounds, saveWindowBounds } from './window-bounds.mjs';
 
 export const WORDLE_WINDOW_FILE = 'wordle-window.json';
-export const WORDLE_WINDOW_MIN = Object.freeze({ width: 380, height: 500 });
-export const WORDLE_WINDOW_DEFAULT = Object.freeze({ width: 680, height: 540 });
+export const WORDLE_WINDOW_MIN = Object.freeze({ width: 380, height: 560 });
+export const WORDLE_WINDOW_DEFAULT = Object.freeze({ width: 680, height: 620 });
 
 export function attachWordlePopout({
     BrowserWindow,

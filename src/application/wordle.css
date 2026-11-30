@@ -118,6 +118,10 @@
   gap: 8px;
 }
 
+.wordle-actions[hidden] {
+  display: none;
+}
+
 .wordle-keyboard {
   display: flex;
   flex-direction: column;
