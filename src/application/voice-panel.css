@@ -237,8 +237,11 @@
 }
 
 #soundboard-panel {
+  box-sizing: border-box;
+  min-width: 0;
   margin: 6px 8px 8px;
   padding: 8px 10px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
   font: 12px var(--font-small);
@@ -252,8 +255,15 @@
 
 #soundboard-panel .sb-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+}
+
+#soundboard-panel .sb-head button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 
 #soundboard-panel h2 {
@@ -273,7 +283,7 @@
 
 #soundboard-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(110px, 100%), 1fr));
   gap: 6px;
   margin-top: 8px;
 }
@@ -286,16 +296,24 @@
 
 #soundboard-list .sb-row {
   display: flex;
+  min-width: 0;
   gap: 2px;
 }
 
 #soundboard-list .sb-play {
   flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
   overflow: hidden;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 #soundboard-list .sb-remove {
+  flex: none;
+  height: 24px;
   padding: 0 6px;
+  font-size: 11px;
 }

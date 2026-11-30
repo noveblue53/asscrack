@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Soundboard sidebar layout fix** (`src/application/voice-panel.css`, `test/soundboard.test.mjs`):
+  - Wrapped `#soundboard-panel .sb-head` controls, clipped overflow on `#soundboard-panel`, and constrained `#soundboard-list` grid columns with `minmax(min(110px, 100%), 1fr)` so the `Close` button and clip rows stay inside narrow sidebars.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs` (`7` pass, `0` fail); `npm test` (`1587` pass, `0` fail, `18` skipped); one Electron app start with fresh `--profile` and fake `APPDATA` (`0` errors).
+
 ## 1.0.14 (2026-11-30): Opt-in room jukebox, chat reactions/edits/pins/polls, voice soundboard, Wordle polish, and Mobile PWA parity
 
 Release 1.0.14 is the fourteenth update of 1.0.0. A 1.0.0 through 1.0.13 app gets it with the signed update
