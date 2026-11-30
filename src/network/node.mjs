@@ -32,7 +32,7 @@ import { createFileTransfer, FILE_PROTOCOLS, FILE_SWARM_PROTOCOL } from './file-
 import { createScreenShare, SCREEN_FANOUT_PROTOCOL, SCREEN_PROTOCOL } from './screen-share.mjs'
 import { createScreenAudio, SCREEN_AUDIO_PROTOCOL } from './screen-audio.mjs'
 import { createVoiceRelay, MAX_VOICE_RELAYS, pickVoiceRelay, VOICE_PROTOCOL, VOICE_DIRECT_PROTOCOL } from './voice-relay.mjs'
-import { createRoomMusic, MUSIC_DIRECT_PROTOCOL, MUSIC_LIMITS, MUSIC_PROTOCOL } from './music.mjs'
+import { createRoomMusic, JUKEBOX_CHANNEL, MUSIC_DIRECT_PROTOCOL, MUSIC_LIMITS, MUSIC_PROTOCOL } from './music.mjs'
 import { createMusicTree, MUSIC_FANOUT_PROTOCOL } from './music-tree.mjs'
 import { makeInvite, makeMemberInvite, makeRoomCode, validAddr, validPeerId } from './invite.mjs'
 import { createKnockDesk, KNOCK_PROTOCOL } from './knock.mjs'
@@ -923,6 +923,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     // MU-2: the music stream of a DJ. A second relay with the rules of voice (the channel, deafen, the direct streams)
     // on its own protocols, queues and counters. The frames go to the window as 'music-frame' events: the main process
     // does not decode them.
+    function musicListenerPeers() {
+        return music.listenerPeers().filter(p => p === selfId || sessions.has(p))
+    }
     musicRelay = createVoiceRelay({
         libp2p: node,
         selfId: node.peerId.toString(),
@@ -934,18 +937,18 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return peerId && (!hostAllowed || hostAllowed(peerId)) ? peerId : null
         },
         protectedRoom: Boolean(membership),
-        channelOf: channelOfPeer,
-        selfChannel: () => voiceState.channel,
-        voicePeers: () => musicVoicePeers(),
+        channelOf: () => JUKEBOX_CHANNEL,
+        selfChannel: () => JUKEBOX_CHANNEL,
+        voicePeers: () => musicListenerPeers(),
         connectionFor: peerId => sessionConns.get(peerId) ?? node.getConnections().find(c => c.remotePeer.toString() === peerId),
         onFrame: frame => {
             if (musicFanoutActive && musicTree?.parentPeer()) return
             events.emit('music-frame', frame)
         },
-        directCandidates: () => !musicDirect ? [] : [...peerVoice.keys()].filter(p => {
+        directCandidates: () => !musicDirect ? [] : music.listenerPeers().filter(p => {
+            if (p === selfId) return false
             const conn = sessionConns.get(p)
-            return sessions.has(p) && conn && !conn.remoteAddr.toString().includes('/p2p-circuit') &&
-                channelOfPeer(p) === voiceState.channel
+            return sessions.has(p) && conn && !conn.remoteAddr.toString().includes('/p2p-circuit')
         }),
         directListOf: peerId => peerMusicDirect.get(peerId) ?? null,
         deafened: peerId => peerDeafened.has(peerId),
@@ -954,11 +957,6 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             for (const session of sessions.values()) session.send(line)
         }
     })
-    function musicVoicePeers() {
-        const list = [...peerVoice.keys()].filter(p => sessions.has(p))
-        if (voiceState.inVoice) list.push(selfId)
-        return list
-    }
     const musicFanoutActive = Boolean(musicFanout) && musicDirect !== false
     let deferMusicTreeDj = false
     let musicTree = null
@@ -971,10 +969,10 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             for (const [peerId, session] of sessions) if (memberAllowed(peerId)) session.send(text)
         },
         connectionFor: peerId => sessionConns.get(peerId) ?? node.getConnections().find(c => c.remotePeer.toString() === peerId),
-        voicePeers: musicVoicePeers,
-        channelOf: channelOfPeer,
-        selfChannel: () => voiceState.channel,
-        inVoice: () => voiceState.inVoice,
+        voicePeers: musicListenerPeers,
+        channelOf: peerId => (music.hasListener(peerId) ? JUKEBOX_CHANNEL : null),
+        selfChannel: () => (music.isTunedIn() ? JUKEBOX_CHANNEL : null),
+        inVoice: () => music.isTunedIn(),
         deafened: peerId => peerId === selfId ? voiceState.deafened : peerDeafened.has(peerId),
         memberAllowed,
         isCapable: peerId => infoOf(peerId)?.musicFanout === true,
@@ -983,7 +981,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         onEdgesChanged: () => emitTopology(),
         musicFanoutOptions
     })
-    // Room music (music.mjs): the queue and the DJ. Session-only state, no history.
+    // Room music (music.mjs): room-wide opt-in jukebox. Session-only state, no history.
     const music = createRoomMusic({
         selfId,
         send: (peerId, line) => memberAllowed(peerId) && sessions.get(peerId)?.send(JSON.stringify(line)) === true,
@@ -995,16 +993,24 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         },
         changed: view => {
             if (musicFanoutActive && !deferMusicTreeDj) {
-                musicTree?.djChanged(view?.dj ?? null, view?.dj && voiceState.inVoice ? voiceState.channel : null)
+                musicTree?.djChanged(view?.dj ?? null, view?.dj && music.isTunedIn() ? JUKEBOX_CHANNEL : null)
             }
             events.emit('music', view)
         },
+        onListenersChanged: peerId => {
+            if (peerId && membership && !music.hasListener(peerId)) musicRelay.closeInboundVoice(peerId)
+            musicRelay.hostChanged()
+            if (musicFanoutActive) {
+                if (peerId) musicTree.peerVoiceChanged(peerId)
+                else {
+                    const dj = music.state()?.dj ?? null
+                    musicTree.djChanged(dj, dj && music.isTunedIn() ? JUKEBOX_CHANNEL : null)
+                    musicTree.channelChanged()
+                }
+            }
+        },
         notice: value => events.emit('music-notice', value),
         trackDone: value => events.emit('music-track', value),
-        voiceOf: peerId => peerId === selfId ? { inVoice: voiceState.inVoice, channel: voiceState.channel }
-            : sessions.has(peerId) && peerVoice.has(peerId) ? { inVoice: true, channel: channelOfPeer(peerId) }
-                : { inVoice: false, channel: null },
-        voicePeers: musicVoicePeers,
         resolve: typeof musicResolve === 'function' ? musicResolve : undefined,
         allowLine: roomRateLimit(MUSIC_LIMITS.linesPerPeer, MUSIC_LIMITS.linesPerRoom),
         allowAdd: roomRateLimit(MUSIC_LIMITS.addsPerPeer, MUSIC_LIMITS.addsPerRoom)
@@ -1451,8 +1457,10 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                         // G6: a missing or non-string channel is General. Update the channel before hostChanged().
                         const channel = typeof control.channel === 'string' && control.channel.length > 0 &&
                             control.channel.length <= MAX_CHANNEL_ID ? control.channel : GENERAL_VOICE_CHANNEL
+                        const wasDeafened = peerDeafened.has(peerId)
                         if (control.inVoice === true && control.deafened === true) peerDeafened.add(peerId)
                         else peerDeafened.delete(peerId)
+                        const deafenedChanged = wasDeafened !== peerDeafened.has(peerId)
                         if (control.inVoice === true) {
                             peerVoice.set(peerId, true)
                             peerChannel.set(peerId, channel)
@@ -1461,20 +1469,18 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                             peerChannel.delete(peerId)
                             if (membership) {
                                 voiceRelay.closeInboundVoice(peerId)
-                                musicRelay.closeInboundVoice(peerId)
                             }
                         }
                         const direct = control.inVoice === true ? validDirect(control.direct) : null
                         if (direct) peerDirect.set(peerId, direct)
                         else peerDirect.delete(peerId)
-                        const musicDirectList = control.inVoice === true ? validDirect(control.musicDirect) : null
+                        const musicDirectList = validDirect(control.musicDirect)
                         if (musicDirectList) peerMusicDirect.set(peerId, musicDirectList)
                         else peerMusicDirect.delete(peerId)
                         voiceRelay.hostChanged()
                         musicRelay.hostChanged()
                         shareRoster()
-                        music.voiceChanged()
-                        if (musicFanoutActive) musicTree.peerVoiceChanged(peerId)
+                        if (musicFanoutActive && deafenedChanged) musicTree.peerVoiceChanged(peerId)
                         events.emit('voice-state', {
                             peerId,
                             inVoice: control.inVoice === true,
@@ -1599,7 +1605,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         topic.sessionOpened(peerId)
         if (election.isHost()) sendHistoryTo(peerId, session)
         else if (election.host()?.peerId === peerId) sendBackfillTo(peerId, session)
-        if (voiceState.inVoice) session.send(voiceLine())
+        if (voiceState.inVoice || music.isTunedIn()) session.send(voiceLine())
         // M4: the host sends its current roster on a new session.
         if (election.isHost() && voiceRelay.receivers().length > 0) session.send(rosterLine())
         ready.opened(peerId)
@@ -1716,16 +1722,30 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         voiceRelay.handleDirect(data)
     }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
 
-    // MU-2: the music streams have the rules of the voice streams.
+    async function musicAuthorized(data, direct) {
+        const peerId = data.connection.remotePeer.toString()
+        const session = sessions.get(peerId)
+        if (!session || !memberAllowed(peerId)) return false
+        if (!membership) return true
+        const receiving = () => direct ? (music.isTunedIn() && !election.isHost()) : election.isHost()
+        const sender = () => music.hasListener(peerId)
+        for (let attempt = 0; attempt < 10 && receiving() && !sender(); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 50))
+            if (session !== sessions.get(peerId) || !memberAllowed(peerId)) return false
+        }
+        return receiving() && sender()
+    }
+
+    // Music streams require an active host relay or a tuned-in direct listener.
     await node.handle(MUSIC_PROTOCOL, async data => {
-        if (!await voiceAuthorized(data, false)) {
+        if (!await musicAuthorized(data, false)) {
             data.stream.abort?.(new Error('Music is not authorized'))
             return
         }
         musicRelay.handle(data)
     }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
     await node.handle(MUSIC_DIRECT_PROTOCOL, async data => {
-        if (!await voiceAuthorized(data, true)) {
+        if (!await musicAuthorized(data, true)) {
             data.stream.abort?.(new Error('Music is not authorized'))
             return
         }
@@ -1733,8 +1753,19 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
     await node.handle(MUSIC_FANOUT_PROTOCOL, async data => {
         const peerId = data.connection.remotePeer.toString()
-        if (!musicFanoutActive || !sessions.has(peerId) || !memberAllowed(peerId) || !voiceState.inVoice ||
-            channelOfPeer(peerId) !== voiceState.channel) {
+        const session = sessions.get(peerId)
+        if (!musicFanoutActive || !session || !memberAllowed(peerId) || !music.isTunedIn()) {
+            data.stream.abort?.(new Error('Music fanout is not authorized'))
+            return
+        }
+        for (let attempt = 0; attempt < 10 && music.isTunedIn() && !music.hasListener(peerId); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 50))
+            if (session !== sessions.get(peerId) || !memberAllowed(peerId)) {
+                data.stream.abort?.(new Error('Music fanout is not authorized'))
+                return
+            }
+        }
+        if (!music.isTunedIn() || !music.hasListener(peerId)) {
             data.stream.abort?.(new Error('Music fanout is not authorized'))
             return
         }
@@ -1903,32 +1934,16 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         voiceState = { inVoice: active, streamId: validStreamId(streamId) ? streamId : null, muted: muted === true,
             deafened: active && deafened === true,
             channel: active && voiceChannels.has(channel) ? channel : GENERAL_VOICE_CHANNEL }
-        // MU-4: a DJ that leaves its channel sends its last music state before the voice line, thus the next DJ
-        // continues at the current position.
-        deferMusicTreeDj = true
-        try {
-            music.voiceChanged()
-        } finally {
-            deferMusicTreeDj = false
-        }
         const line = voiceLine()
         for (const session of sessions.values()) session.send(line)
         // A move inside voice starts the move hold.
         if (before.inVoice && active && before.channel !== voiceState.channel) {
             voiceRelay.channelChanged()
-            musicRelay.channelChanged()
-            const dj = music.state()?.dj ?? null
-            if (musicFanoutActive) musicTree.djChanged(dj, dj ? voiceState.channel : null)
         } else {
             voiceRelay.hostChanged()
-            musicRelay.hostChanged()
-            const dj = music.state()?.dj ?? null
-            if (musicFanoutActive) {
-                musicTree.djChanged(dj, dj && active ? voiceState.channel : null)
-                if (before.inVoice && active && before.deafened !== voiceState.deafened) {
-                    musicTree.channelChanged()
-                }
-            }
+        }
+        if (musicFanoutActive && before.deafened !== voiceState.deafened) {
+            musicTree.channelChanged()
         }
         // The channel in use: the window follows it when the node used General in place of an unknown ID.
         return { channel: voiceState.channel }
@@ -3158,9 +3173,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         sendVoiceFrame: bytes => !selfIdle && (!membership || (membership.admitted() && voiceState.inVoice)) &&
             voiceRelay.sendFrame(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)),
         voiceStats: () => voiceRelay.stats(),
-        // Room music (music.mjs). Only the DJ in voice sends music frames.
+        // Room music (music.mjs). Only a tuned-in DJ sends music frames.
         sendMusicFrame: bytes => {
-            if (selfIdle || !voiceState.inVoice || (membership && !membership.admitted()) || !music.isDj()) return false
+            if (selfIdle || !music.isTunedIn() || (membership && !membership.admitted()) || !music.isDj()) return false
             const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
             if (musicFanoutActive) {
                 const sentTree = musicTree.sendFrame(buf)
@@ -3173,9 +3188,9 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         musicTreeStats: () => musicTree.stats(),
         musicParent: () => musicTree.parentPeer(),
         setMusicForwardingCap: cap => musicTree.setForwardingCap(cap),
-        music: { state: music.state, add: music.add, addLocal: music.addLocal, skip: music.skip, pause: music.pause,
-            remove: music.remove, move: music.move, stop: music.stop, playing: music.playing, ended: music.ended,
-            failed: music.failed, progress: music.progress, reset: music.reset },
+        music: { state: music.state, setTunedIn: music.setTunedIn, add: music.add, addLocal: music.addLocal, skip: music.skip,
+            pause: music.pause, remove: music.remove, move: music.move, stop: music.stop, playing: music.playing,
+            ended: music.ended, failed: music.failed, progress: music.progress, reset: music.reset },
         // M4 (P10b): the last voice roster of the current host: { hostId, members: [{ peerId, channel }] }.
         voiceRoster: () => structuredClone(peerRoster),
         topic: topic.view,

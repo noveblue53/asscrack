@@ -82,7 +82,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 const gotA = recordMusic(A)
                 const gotB = recordMusic(B)
 
-                for (const n of [D, A, B]) n.setVoice({ inVoice: true })
+                for (const n of [D, A, B]) n.music.setTunedIn(true)
                 await waitFor(() => [D, A, B].every(n => n.peers().length === 3), 10000, 'peers ready')
 
                 D.music.addLocal([{ title: 'tree-track.ogg', local: 'k1' }])
@@ -131,7 +131,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 const gotA = recordMusic(A)
                 const gotB = recordMusic(B)
 
-                for (const n of [D, A, B]) n.setVoice({ inVoice: true })
+                for (const n of [D, A, B]) n.music.setTunedIn(true)
                 D.music.addLocal([{ title: 'failover.ogg', local: 'k1' }])
 
                 await waitFor(() => D.topology().musicEdges.length === 2, 10000, 'initial 2-hop tree')
@@ -176,7 +176,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 const gotA = recordMusic(A)
                 const gotL = recordMusic(L)
 
-                for (const n of [D, A, L]) n.setVoice({ inVoice: true })
+                for (const n of [D, A, L]) n.music.setTunedIn(true)
                 D.music.addLocal([{ title: 'compat.ogg', local: 'k1' }])
 
                 await waitFor(
@@ -205,7 +205,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
             }
         })
 
-    test('joining a non-General voice channel from not-in-voice attaches to an active DJ in that channel',
+    test('tuning in later attaches to an active DJ without joining voice',
         { timeout: 60000 }, async () => {
             const nodes = []
             try {
@@ -232,34 +232,31 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 await waitFor(() => [H, D, A].every(n => n.peers().length === 2), 15000, 'full mesh')
                 await waitFor(() => [H, D, A].every(n => n.host()?.peerId === H.peerId), 15000, 'host elected')
 
-                const gamingId = H.createVoiceChannel('Gaming')
-                await waitFor(() => D.voiceChannels().seq === 1 && A.voiceChannels().seq === 1, 5000, 'Gaming channel synced')
+                // DJ starts music without joining voice while A is not tuned in.
+                D.music.addLocal([{ title: 'jukebox-track.ogg', local: 'k1' }])
+                await waitFor(() => A.music.state().dj === D.peerId, 5000, 'A sees DJ without tuning in')
+                assert.equal(A.music.state().tunedIn, false)
 
-                // DJ joins Gaming and starts music while A is still not in voice.
-                D.setVoice({ inVoice: true, channel: gamingId })
-                D.music.addLocal([{ title: 'gaming-track.ogg', local: 'k1' }])
-                await waitFor(() => D.music.state().dj === D.peerId, 5000, 'D is DJ in Gaming')
-
-                // A joins Gaming directly from not-in-voice.
+                // A tunes in without joining voice.
                 const gotA = recordMusic(A)
-                A.setVoice({ inVoice: true, channel: gamingId })
+                A.music.setTunedIn(true)
 
                 await waitFor(
                     () => A.musicParent() === D.peerId &&
                         D.topology().musicEdges.some(e => e.from === D.peerId && e.to === A.peerId),
                     5000,
-                    'A attached to DJ in Gaming'
+                    'A attached to DJ'
                 )
 
                 await sendFrames(D, 20, 0)
-                await waitFor(() => gotA.length === 20, 5000, 'A receives all 20 frames in Gaming')
+                await waitFor(() => gotA.length === 20, 5000, 'A receives all 20 frames')
                 assert.equal(gotA[19].data[0], 19)
             } finally {
                 await Promise.allSettled(nodes.map(n => n.stop()))
             }
         })
 
-    test('leaving voice or deafening from General removes peer from musicEdges, reparents children fast, and stops forwarding',
+    test('tuning out or deafening removes peer from musicEdges, reparents children fast, and stops forwarding',
         { timeout: 60000 }, async () => {
             const nodes = []
             try {
@@ -274,7 +271,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 const gotB = recordMusic(B)
                 const gotC = recordMusic(C)
 
-                for (const n of [D, A, B]) n.setVoice({ inVoice: true })
+                for (const n of [D, A, B]) n.music.setTunedIn(true)
                 D.music.addLocal([{ title: 'leave-deafen.ogg', local: 'k1' }])
 
                 // Form D -> A -> B (or D -> B -> A; pick whichever is hop-1)
@@ -288,8 +285,8 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 await sendFrames(D, 10, 0)
                 await waitFor(() => hop1Frames.length === 10 && hop2Frames.length === 10, 5000, 'initial 10 frames')
 
-                // Part 1: hop1 leaves voice from General -> removed from musicEdges, hop2 reparents well under 8000 ms
-                hop1.setVoice({ inVoice: false })
+                // Part 1: hop1 tunes out -> removed from musicEdges, hop2 reparents well under 8000 ms
+                hop1.music.setTunedIn(false)
                 await waitFor(
                     () => !D.topology().musicEdges.some(e => e.from === hop1.peerId || e.to === hop1.peerId) &&
                         hop2.musicParent() === D.peerId &&
@@ -304,15 +301,15 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 await sleep(100)
                 await sendFrames(D, 10, 20)
                 await waitFor(() => hop2Frames.length >= hop2CountBefore + 10, 5000, 'hop2 receives post-leave frames')
-                assert.equal(hop1Frames.length, hop1CountBefore, 'departed hop1 receives 0 new frames')
+                assert.equal(hop1Frames.length, hop1CountBefore, 'untuned hop1 receives 0 new frames')
 
-                // New joiner C must NOT be assigned to departed hop1
-                C.setVoice({ inVoice: true })
+                // New listener C must NOT be assigned to untuned hop1
+                C.music.setTunedIn(true)
                 await waitFor(
                     () => C.musicParent() !== null && C.musicParent() !== hop1.peerId &&
                         D.topology().musicEdges.some(e => e.to === C.peerId),
                     5000,
-                    'C attaches without being assigned departed hop1'
+                    'C attaches without being assigned untuned hop1'
                 )
                 assert.notEqual(C.musicParent(), hop1.peerId)
 
@@ -345,7 +342,7 @@ describe('music fanout streams (127.0.0.1)', { concurrency: 2 }, () => {
                 const gotA = recordMusic(A)
                 const gotB = recordMusic(B)
 
-                for (const n of [D, A, B]) n.setVoice({ inVoice: true })
+                for (const n of [D, A, B]) n.music.setTunedIn(true)
                 D.music.addLocal([{ title: 'cap-test.ogg', local: 'k1' }])
 
                 await waitFor(() => D.topology().musicEdges.length === 2, 10000, 'initial 2-hop tree')

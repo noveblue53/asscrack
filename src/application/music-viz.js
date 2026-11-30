@@ -222,7 +222,7 @@
 
     // The pop-out window: the setting, the view of the node and the page let it draw.
     function wanted() {
-        const playing = view?.inVoice === true && Boolean(view?.now) && view.paused !== true;
+        const playing = view?.tunedIn === true && Boolean(view?.now) && view.paused !== true;
         return mode() !== 'off' && playing && pageShown();
     }
 

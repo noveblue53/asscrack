@@ -33,6 +33,7 @@
       <span id="music-meta"></span>
     </div>
     <div class="music-controls">
+      <button id="music-listen" type="button" aria-pressed="false" hidden>Tune in</button>
       <button id="music-pause" type="button" aria-pressed="false" hidden>Pause</button>
       <button id="music-skip" type="button" hidden>Skip</button>
       <button id="music-stop" type="button" hidden>Stop</button>
@@ -47,7 +48,7 @@
     </div>
     <div id="music-queue-panel">
       <form id="music-add-form">
-        <input id="music-link" type="text" placeholder="YouTube link" aria-label="YouTube link" maxlength="2048" autocomplete="off" spellcheck="false">
+        <input id="music-link" type="text" placeholder="YouTube, Spotify, or search" aria-label="YouTube, Spotify, or search" maxlength="2048" autocomplete="off" spellcheck="false">
         <button type="submit">Add</button>
       </form>
       <div class="music-local">

@@ -68,7 +68,7 @@ async function play(D, frames = FRAMES) {
 
 describe('music relay', { concurrency: true }, () => {
 
-test('music: the DJ stream goes on the music relay only; a non-DJ sends no music; a deafened member and a member out of voice get none',
+test('music: the DJ stream goes on the music relay only; a non-DJ sends no music; a deafened or untuned member gets none',
     { timeout: 120000 }, async () => {
         const nodes = []
         try {
@@ -76,16 +76,18 @@ test('music: the DJ stream goes on the music relay only; a non-DJ sends no music
             // plays nothing (music.js, as voice.js for voice).
             const { H, D, A, B, C } = await room(nodes, { musicDirect: false })
             const got = { A: record(A), B: record(B), C: record(C) }
-            for (const n of [D, A, B, C]) n.setVoice({ inVoice: true })
+            // D and A are in voice for the voice-separation check, B and C are not in voice.
+            for (const n of [D, A]) n.setVoice({ inVoice: true })
+            for (const n of [D, A, B, C]) n.music.setTunedIn(true)
             await waitFor(() => H.musicStats().streams === 4, 15000, 'four music streams on H')
             assert.equal(A.sendMusicFrame(new Uint8Array(10)), false, 'a member that is not the DJ sends no music frame')
             assert.equal(D.sendMusicFrame(new Uint8Array(10)), false, 'no frame before the DJ has music')
             D.music.addLocal([{ title: 'test.ogg', local: 'k1' }])
             await waitFor(() => A.music.state().dj === D.peerId && B.music.state().dj === D.peerId, 5000, 'A and B see the DJ')
             assert.equal(A.music.state().now.title, 'test.ogg')
-            // B deafens, C leaves voice. (The voice channel rule is the rule of the voice relay: voice-channels.test.mjs.)
+            // B deafens, C tunes out.
             B.setVoice({ inVoice: true, deafened: true })
-            C.setVoice({ inVoice: false })
+            C.music.setTunedIn(false)
             await sleep(600)
             const voiceBefore = got.A.voice.length
             const sendVoice = (async () => { for (let i = 0; i < 100; i++) { D.sendVoiceFrame(new Uint8Array(60)); await sleep(20) } })()
@@ -100,7 +102,7 @@ test('music: the DJ stream goes on the music relay only; a non-DJ sends no music
             assert.ok(got.A.voice.slice(voiceBefore).every(f => f.data.length === 60), 'no music frame in the voice events')
             for (let i = 1; i < got.A.music.length; i++) assert.ok(got.A.music[i].seq > got.A.music[i - 1].seq, 'music sequence')
             assert.equal(got.B.music.length, 0, 'the host forwards no music to a deafened member')
-            assert.equal(got.C.music.length, 0, 'a member out of voice gets no music')
+            assert.equal(got.C.music.length, 0, 'an untuned member gets no music')
         } finally {
             await Promise.allSettled(nodes.map(n => n.stop()))
         }
@@ -113,7 +115,7 @@ test('music relay cost: 3 listeners, with and without direct streams (127.0.0.1)
         try {
             const { H, D, A, B, C } = await room(nodes, { musicDirect: direct })
             const got = { A: record(A), B: record(B), C: record(C) }
-            for (const n of [D, A, B, C]) n.setVoice({ inVoice: true })
+            for (const n of [D, A, B, C]) n.music.setTunedIn(true)
             await waitFor(() => H.musicStats().streams === 4, 15000, 'four music streams on H')
             if (direct) await waitFor(() => D.musicStats().directStreams === 3, 15000, 'three direct music streams of D')
             D.music.addLocal([{ title: 'test.ogg', local: 'k1' }])

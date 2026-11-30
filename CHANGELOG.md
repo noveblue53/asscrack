@@ -9,6 +9,17 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Room-wide opt-in jukebox and top-of-chat "Now playing" strip** (`src/network/music.mjs`, `src/network/node.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-window-preload.cjs`, `src/application/music-popout.mjs`, `src/application/music.js`, `src/application/music-viz.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-relay.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-source.test.mjs`, `test/music-viz.test.mjs`):
+  - Decoupled room music from voice channels into one room-wide opt-in jukebox (`JUKEBOX_CHANNEL`, `setTunedIn`, `listen` op, and `musicAuthorized`) so members can queue and listen without joining voice, and untuned peers receive no music frames.
+  - Moved `#music-bar` to the top of the chat panel with a scrolling `.music-marquee` title and a `Tune in` / `Tuned in` toggle (`#music-listen`), showing a compact preview strip when a DJ is active while untuned.
+  - Verified (`127.0.0.1` / `this PC`): targeted music tests (`69` pass, `0` fail), `npm test` (`1566` tests: `1547` pass, `18` skipped, `1` parallel-load timeout in `test/music-relay.test.mjs` that passed `2/2` on isolated re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
+- **Plaintext YouTube search and Spotify track translation for room music** (`src/network/music.mjs`, `src/application/music-source.mjs`, `src/application/music-ipc.mjs`, `src/application/music-core.js`, `src/application/music-ui.js`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-source.test.mjs`, `test/music-core.test.mjs`):
+  - Added `parseMusicInput` and `SPOTIFY_ID` in `music.mjs` so `/play <query>` and `#music-link` accept plaintext search queries and `open.spotify.com` / `play.spotify.com` / `spotify:track:` links while keeping `parseYouTubeLink` and the peer wire protocol unchanged (only validated YouTube video/playlist IDs go to `node().add()`).
+  - Added `search` and `resolveSpotify` (plus `parseSpotifyHtml` for `__NEXT_DATA__`, `<title>`, `og:title`/`og:description`, and oEmbed fallback) in `music-source.mjs`, resolving Spotify tracks via YouTube Music song search with duration matching and falling back to `<title> <artist> official audio` video search.
+  - Wired `asscrack:music-add` in `music-ipc.mjs` with out-of-voice fast-fail and `'not-found'` / `'spotify'` status notices in `music-core.js` and `music-ui.js`.
+  - Verified (`127.0.0.1` / `this PC`): targeted music tests (`54` pass, `0` fail), `npm test` (`1565` tests: `1545` pass, `18` skipped, `2` parallel-load timeouts in `diag-screen.test.mjs` and `upnp.test.mjs` that passed on isolated re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Daily Wordle on-screen keyboard status styling across all themes** (`src/application/wordle.css`, `test/wordle-ui.test.mjs`):
   - Scoped `.wordle-key.correct`, `.wordle-key.present`, and `.wordle-key.absent` selectors under `#wordle-keyboard` (specificity `(1, 2, 0)`) so they override `:root[data-theme] button` (`(0, 2, 1)`) in `themes.css`, cleared `box-shadow` on marked keys, and set `opacity: 0.55` on absent keys.
   - Added a regression test in `test/wordle-ui.test.mjs` verifying `renderKeyboard()` status marking, `present` -> `correct` promotion, `reset()` clearing, CSS specificity, and `box-shadow: none`.

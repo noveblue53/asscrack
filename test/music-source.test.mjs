@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createYouTubeSource, YOUTUBE_CLIENTS } from '../src/application/music-source.mjs';
+import { createYouTubeSource, parseSpotifyHtml, YOUTUBE_CLIENTS } from '../src/application/music-source.mjs';
 import { createMusicEval } from '../src/application/music-eval.mjs';
 import { attachMusic } from '../src/application/music-ipc.mjs';
 
@@ -15,7 +15,8 @@ const V1 = 'dQw4w9WgXcQ';
 
 // A fake youtubei.js module. statusOf(video, client) gives the playability status. Each call and its arguments go
 // into calls. The app clients (VISIONOS, ANDROID_VR) give a plain URL; the others a URL after the player script.
-function fakeLibrary({ statusOf = () => 'OK', decipherCalls = [], playlist = null, createFails = false } = {}) {
+function fakeLibrary({ statusOf = () => 'OK', decipherCalls = [], playlist = null, createFails = false,
+    searchResults = null, musicSearchResults = null, musicSearchFails = false } = {}) {
     const calls = [];
     const lib = {
         Log: { Level: { NONE: 0 }, setLevel: level => calls.push(['setLevel', level]) },
@@ -27,6 +28,17 @@ function fakeLibrary({ statusOf = () => 'OK', decipherCalls = [], playlist = nul
                 if (createFails) throw new Error('parser broke');
                 return {
                     session: { player: { id: 'player' } },
+                    async search(query, opts) {
+                        calls.push(['search', query, opts?.type]);
+                        return searchResults ?? { videos: [], results: [] };
+                    },
+                    music: {
+                        async search(query, opts) {
+                            calls.push(['music.search', query, opts?.type]);
+                            if (musicSearchFails) throw new Error('music search broke');
+                            return musicSearchResults ?? { songs: { contents: [] } };
+                        }
+                    },
                     async getBasicInfo(video, options) {
                         calls.push(['getBasicInfo', video, options.client]);
                         const app = ['VISIONOS', 'ANDROID_VR'].includes(options.client);
@@ -280,4 +292,173 @@ test('YouTube source: hung create, getBasicInfo, getPlaylist, and probe fetch ti
     });
     await assert.rejects(probeHung.stream(V1), err => err.kind === 'unavailable');
     assert.ok(probeSignals.length > 0 && probeSignals.every(Boolean), 'probe fetch must receive an AbortSignal');
+});
+
+test('YouTube search: picks first non-live video, rejects empty results, and times out cleanly', { timeout: 1500 }, async () => {
+    const { lib, calls } = fakeLibrary({
+        searchResults: {
+            videos: [
+                { video_id: 'live1234567', is_live: true },
+                { video_id: 'upcoming123', is_upcoming: true },
+                { video_id: 'bad' },
+                { video_id: V1, is_live: false }
+            ]
+        }
+    });
+    const source = createYouTubeSource({ load: async () => lib, evaluate: async () => ({}) });
+    assert.deepEqual(await source.search('Rick Astley'), { video: V1 });
+    assert.ok(calls.some(c => c[0] === 'search' && c[1] === 'Rick Astley' && c[2] === 'video'));
+
+    const empty = createYouTubeSource({ load: async () => fakeLibrary().lib, evaluate: async () => ({}) });
+    await assert.rejects(empty.search('nothing here'), err => err.kind === 'not-found');
+    await assert.rejects(empty.search('   '), err => err.kind === 'link');
+
+    const hung = createYouTubeSource({
+        timeoutMs: 40,
+        evaluate: async () => ({}),
+        load: async () => ({
+            Log: { Level: { NONE: 0 }, setLevel: () => {} },
+            Platform: { shim: {} },
+            Innertube: { create: async () => ({ session: { player: {} }, search: () => new Promise(() => {}) }) }
+        })
+    });
+    await assert.rejects(hung.search('slow query'), err => err.kind === 'unavailable');
+});
+
+test('parseSpotifyHtml: extracts __NEXT_DATA__, <title>, and og:title/og:description', () => {
+    const nextHtml = '<html><script id="__NEXT_DATA__" type="application/json">'
+        + JSON.stringify({ props: { pageProps: { state: { data: { entity: {
+            name: 'Back In Black', artists: [{ name: 'AC/DC' }], duration: 255000
+        } } } } } }) + '</script></html>';
+    assert.deepEqual(parseSpotifyHtml(nextHtml), { title: 'Back In Black', artists: ['AC/DC'], durationSec: 255 });
+
+    const titleHtml = '<html><head><title>Bohemian Rhapsody - song and lyrics by Queen | Spotify</title></head></html>';
+    assert.deepEqual(parseSpotifyHtml(titleHtml), { title: 'Bohemian Rhapsody', artists: ['Queen'], durationSec: 0 });
+
+    const ogHtml = '<html><head><meta content="Rock &amp; Roll" property="og:title">'
+        + '<meta property="og:description" content="Led Zeppelin &#x27;71 · Song · 1971"></head></html>';
+    assert.deepEqual(parseSpotifyHtml(ogHtml), { title: 'Rock & Roll', artists: ["Led Zeppelin '71"], durationSec: 0 });
+
+    assert.equal(parseSpotifyHtml('<html><body>No meta</body></html>'), null);
+});
+
+test('Spotify resolution: uses YTMusic with duration match, falls back to official audio and oEmbed, handles 404 and timeouts', { timeout: 1500 }, async () => {
+    const SP = '4cOdK2wGLETKBW3PvgPWqT';
+    const nextHtml = '<html><script id="__NEXT_DATA__" type="application/json">'
+        + JSON.stringify({ props: { pageProps: { state: { data: { entity: {
+            name: 'Never Gonna Give You Up', artists: [{ name: 'Rick Astley' }], duration: 213000
+        } } } } } }) + '</script></html>';
+
+    // 1. Primary path: embed HTML -> yt.music.search with duration matching
+    const { lib: musicLib, calls: musicCalls } = fakeLibrary({
+        musicSearchResults: {
+            songs: {
+                contents: [
+                    { id: 'short123456', duration: { seconds: 30 } },
+                    { id: V1, duration: { seconds: 212 } }
+                ]
+            }
+        }
+    });
+    const primary = createYouTubeSource({
+        load: async () => musicLib,
+        evaluate: async () => ({}),
+        fetch: async url => {
+            assert.equal(url, `https://open.spotify.com/embed/track/${SP}`);
+            return new Response(nextHtml, { status: 200 });
+        }
+    });
+    assert.deepEqual(await primary.resolveSpotify(SP), { video: V1 });
+    assert.ok(musicCalls.some(c => c[0] === 'music.search' && c[1] === 'Never Gonna Give You Up Rick Astley' && c[2] === 'song'));
+
+    // 2. Fallback: yt.music.search throws -> falls back to yt.search('<q> official audio')
+    const { lib: fallbackLib, calls: fallbackCalls } = fakeLibrary({
+        musicSearchFails: true,
+        searchResults: { videos: [{ video_id: V1, is_live: false }] }
+    });
+    const fallback = createYouTubeSource({
+        load: async () => fallbackLib,
+        evaluate: async () => ({}),
+        fetch: async () => new Response(nextHtml, { status: 200 })
+    });
+    assert.deepEqual(await fallback.resolveSpotify(SP), { video: V1 });
+    assert.ok(fallbackCalls.some(c => c[0] === 'search' && c[1] === 'Never Gonna Give You Up Rick Astley official audio'));
+
+    // 3. oEmbed fallback when embed HTML has no metadata
+    const { lib: oembedLib, calls: oembedCalls } = fakeLibrary({
+        musicSearchResults: { songs: { contents: [{ id: V1, duration: { seconds: 213 } }] } }
+    });
+    const oembed = createYouTubeSource({
+        load: async () => oembedLib,
+        evaluate: async () => ({}),
+        fetch: async url => {
+            if (url.includes('/embed/')) return new Response('<html></html>', { status: 200 });
+            if (url.includes('/oembed')) return new Response(JSON.stringify({ title: 'Never Gonna Give You Up' }), { status: 200 });
+            return new Response('', { status: 404 });
+        }
+    });
+    assert.deepEqual(await oembed.resolveSpotify(SP), { video: V1 });
+    assert.ok(oembedCalls.some(c => c[0] === 'music.search' && c[1] === 'Never Gonna Give You Up'));
+
+    // 4. 404 -> not-found; timeout -> unavailable; invalid ID -> link
+    const notFound = createYouTubeSource({
+        load: async () => fakeLibrary().lib,
+        evaluate: async () => ({}),
+        fetch: async () => new Response('', { status: 404 })
+    });
+    await assert.rejects(notFound.resolveSpotify(SP), err => err.kind === 'not-found');
+    await assert.rejects(notFound.resolveSpotify('bad'), err => err.kind === 'link');
+
+    const hungFetch = createYouTubeSource({
+        timeoutMs: 40,
+        load: async () => fakeLibrary().lib,
+        evaluate: async () => ({}),
+        fetch: (_url, init) => new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')));
+        })
+    });
+    await assert.rejects(hungFetch.resolveSpotify(SP), err => err.kind === 'unavailable');
+});
+
+test('music IPC: plaintext search and Spotify track links resolve to video IDs only without voice', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'music-ipc-search-'));
+    try {
+        const SP = '4cOdK2wGLETKBW3PvgPWqT';
+        const handlers = new Map();
+        const adds = [];
+        const { lib } = fakeLibrary({
+            searchResults: { videos: [{ video_id: V1, is_live: false }] },
+            musicSearchResults: { songs: { contents: [{ id: V1, duration: { seconds: 212 } }] } }
+        });
+        const nextHtml = '<html><script id="__NEXT_DATA__" type="application/json">'
+            + JSON.stringify({ props: { pageProps: { state: { data: { entity: {
+                name: 'Never Gonna Give You Up', artists: [{ name: 'Rick Astley' }], duration: 212000
+            } } } } } }) + '</script></html>';
+        const fakeNode = {
+            music: {
+                add: async request => { adds.push(request); return { ok: true, sent: true }; },
+                state: () => ({ tunedIn: false }),
+                playing: () => null, failed: () => {}, ended: () => {}
+            }
+        };
+        attachMusic({
+            handle: (channel, fn) => handlers.set(channel, fn),
+            on: (channel, fn) => handlers.set(channel, fn),
+            getNode: () => fakeNode,
+            dialog: { showOpenDialog: async () => ({ canceled: true }) },
+            chosenFile: f => f,
+            settingsFile: () => path.join(dir, 'music-settings.json'),
+            evaluate: async () => ({}),
+            loadYouTube: async () => lib,
+            fetch: async () => new Response(nextHtml, { status: 200 })
+        });
+        const call = (channel, ...args) => handlers.get(channel)({}, ...args);
+
+        assert.deepEqual(await call('asscrack:music-add', 'Rick Astley Never Gonna Give You Up'), { ok: true, sent: true });
+        assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/track/${SP}`), { ok: true, sent: true });
+        assert.deepEqual(adds, [{ video: V1 }, { video: V1 }], 'only validated video IDs go to node.music.add');
+        assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/playlist/${SP}`), { ok: false, kind: 'spotify' });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
 });

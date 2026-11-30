@@ -35,6 +35,9 @@ test('talk check: a voice level above the speech level or the own send', () => {
 
 test('commands: /play <link>, /skip, /queue, /pause; a reserved command is never a chat line', () => {
     assert.deepEqual({ ...core.parseCommand('/play https://youtu.be/dQw4w9WgXcQ') }, { name: 'play', link: 'https://youtu.be/dQw4w9WgXcQ' });
+    assert.deepEqual({ ...core.parseCommand('/play Never Gonna Give You Up Rick Astley') }, { name: 'play', link: 'Never Gonna Give You Up Rick Astley' });
+    assert.deepEqual({ ...core.parseCommand('/play https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT') },
+        { name: 'play', link: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT' });
     assert.deepEqual({ ...core.parseCommand('  /PLAY  ') }, { name: 'play', link: '' });
     assert.deepEqual({ ...core.parseCommand('/skip') }, { name: 'skip' });
     assert.deepEqual({ ...core.parseCommand('/queue now') }, { name: 'queue' });
@@ -60,5 +63,8 @@ test('queue text and time', () => {
     assert.equal(lines[11], '+2 more');
     assert.equal(lines.at(-1), 'DJ: name-p1');
     assert.equal(core.noticeText('unavailable'), 'YouTube source unavailable.');
+    assert.equal(core.noticeText('not-found'), 'No matching track found.');
+    assert.equal(core.noticeText('spotify'), 'Only Spotify track links are supported.');
+    assert.equal(core.noticeText('link'), 'Not a supported link.');
     assert.equal(core.noticeText('other'), '');
 });

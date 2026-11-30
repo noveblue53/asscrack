@@ -176,9 +176,9 @@ test('the draw loop: at most 30 frames each second, a stop when the target goes,
 
 // ---- The room window and the pop-out window (music-ui.js, music-viz.js) ----
 
-const BAR_IDS = ['music-title', 'music-meta', 'music-pause', 'music-skip', 'music-stop', 'music-volume', 'music-ducking',
-    'music-queue-toggle', 'music-queue-panel', 'music-count', 'music-add-form', 'music-link', 'music-files', 'music-folder',
-    'music-folder-list', 'music-queue', 'music-status', 'music-visualizer'];
+const BAR_IDS = ['music-title', 'music-meta', 'music-listen', 'music-pause', 'music-skip', 'music-stop', 'music-volume',
+    'music-ducking', 'music-queue-toggle', 'music-queue-panel', 'music-count', 'music-add-form', 'music-link', 'music-files',
+    'music-folder', 'music-folder-list', 'music-queue', 'music-status', 'music-visualizer'];
 
 function load({ windowMode = false, settings = {}, playing = true, view: start, storageInit = {} } = {}) {
     const layout = [{ id: 'music-bar', hidden: !windowMode, children: [
@@ -251,9 +251,10 @@ function load({ windowMode = false, settings = {}, playing = true, view: start, 
     const calls = [];
     // Each file adds its own listener; a hook call runs each.
     const hook = name => fn => { const list = hooks[`_${name}`] ??= []; list.push(fn); hooks[name] = data => list.forEach(f => f(data)); };
-    let view = start ?? { inVoice: true, dj: 'p1', self: 'p2', mine: false, now: { id: 'a', title: 'Song A' }, paused: false, queue: [] };
+    let view = start ?? { tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', mine: false, now: { id: 'a', title: 'Song A' }, paused: false, queue: [] };
     window.asscrack = {
         onMusic: hook('music'), onMusicNotice: hook('notice'), onPeerName: hook('name'), getMusic: async () => view,
+        musicListen: async tuned => { calls.push(['listen', tuned]); return { ...view, tunedIn: tuned }; },
         getMusicSettings: async () => ({ ...s }), musicPopout: async open => { calls.push(['popout', open]); return open; },
         onMusicPopout: hook('popout'), onMusicVizPull: hook('pull'), onMusicRoomShown: hook('roomShown'), onMusicViz: hook('viz'),
         sendMusicViz: bytes => calls.push(['viz', bytes]), musicVizPull: () => calls.push(['pull'])
@@ -316,7 +317,7 @@ test('room window: the Queue button shows the count badge only while the queue h
     const count = room.el('music-count');
     assert.equal(count.textContent, '');
     assert.equal(count.hidden, true, 'no empty badge');
-    const playing = { inVoice: true, dj: 'p1', self: 'p2', mine: false, now: { id: 'a', title: 'Song A' }, paused: false };
+    const playing = { tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', mine: false, now: { id: 'a', title: 'Song A' }, paused: false };
     room.setView({ ...playing, queue: [{ id: 'b', title: 'Song B', by: 'p1' }, { id: 'c', title: 'Song C', by: 'p2' }] });
     assert.equal(count.textContent, '2');
     assert.equal(count.hidden, false);
@@ -325,8 +326,8 @@ test('room window: the Queue button shows the count badge only while the queue h
     assert.equal(count.hidden, true);
     room.setView({ ...playing, queue: [{ id: 'b', title: 'Song B', by: 'p1' }] });
     assert.equal(count.hidden, false);
-    // The pop-out window out of voice: no badge.
-    const popout = load({ windowMode: true, view: { inVoice: false } });
+    // The pop-out window out of a room: no badge.
+    const popout = load({ windowMode: true, view: null });
     await settle();
     assert.equal(popout.el('music-count').hidden, true);
 });
@@ -386,10 +387,10 @@ test('room window: View > Music player hides the bar; the status bar mark shows 
     assert.equal(room.el('view-music').getAttribute('aria-checked'), 'false');
     room.tick();
     assert.equal(room.viz().running, false, 'no drawing for a hidden bar');
-    // Out of voice: no mark.
-    room.setView({ inVoice: false, dj: null, now: null, queue: [] });
+    // Left room: no mark.
+    room.setView(null);
     assert.equal(room.el('music-mark').hidden, true);
-    room.setView({ inVoice: true, dj: 'p1', self: 'p2', now: { id: 'b', title: 'Song B' }, paused: false, queue: [] });
+    room.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: { id: 'b', title: 'Song B' }, paused: false, queue: [] });
     assert.equal(room.el('music-mark').textContent, 'Music: Song B');
     room.el('music-mark').click();
     await settle();
@@ -399,7 +400,29 @@ test('room window: View > Music player hides the bar; the status bar mark shows 
     assert.equal(room.viz().running, true);
 });
 
-test('room window: the pop-out window folds the bar; a remembered pop-out opens again one time in each voice session', async () => {
+test('room window: top-of-chat strip previews active jukebox while untuned and toggles Tune in', async () => {
+    const room = load({ view: { tunedIn: false, listeners: 1, dj: 'p1', self: 'p2', mine: false, now: { id: 'a', title: 'Song A' }, paused: false, queue: [] } });
+    await settle();
+    assert.equal(room.el('music-bar').hidden, false, 'preview strip shows at top of chat');
+    assert.equal(room.el('music-bar').classList.contains('collapsed'), true, 'collapsed preview strip while untuned');
+    assert.equal(room.el('music-listen').hidden, false);
+    assert.equal(room.el('music-listen').textContent, 'Tune in');
+    assert.equal(room.el('music-listen').getAttribute('aria-pressed'), 'false');
+    assert.equal(room.el('music-pause').hidden, true, 'transport buttons hidden while untuned strip');
+    room.el('music-listen').click();
+    await settle();
+    assert.deepEqual(room.calls.filter(c => c[0] === 'listen'), [['listen', true]]);
+    assert.equal(room.el('music-listen').textContent, 'Tuned in');
+    assert.equal(room.el('music-listen').getAttribute('aria-pressed'), 'true');
+    assert.equal(room.el('music-bar').classList.contains('collapsed'), false);
+    // Quiet room: bar hidden, status bar mark visible.
+    room.setView({ tunedIn: false, listeners: 0, dj: null, self: 'p2', mine: false, now: null, paused: false, queue: [] });
+    assert.equal(room.el('music-bar').hidden, true);
+    assert.equal(room.el('music-mark').hidden, false);
+    assert.equal(room.el('music-mark').textContent, 'Music');
+});
+
+test('room window: the pop-out window folds the bar; a remembered pop-out opens again one time in each tuned-in session', async () => {
     const room = load();
     await settle();
     room.el('music-popout').click();
@@ -425,17 +448,17 @@ test('room window: the pop-out window folds the bar; a remembered pop-out opens 
     room.hooks.popout({ open: false });
     assert.equal(room.el('music-bar').classList.contains('collapsed'), false);
 
-    const again = load({ settings: { popout: true }, view: { inVoice: false, dj: null, now: null, queue: [] } });
+    const again = load({ settings: { popout: true }, view: { tunedIn: false, listeners: 0, dj: null, now: null, queue: [] } });
     await settle();
-    assert.deepEqual(again.calls.filter(c => c[0] === 'popout'), [], 'not out of voice');
-    again.setView({ inVoice: true, dj: 'p1', self: 'p2', now: null, queue: [] });
-    again.setView({ inVoice: true, dj: 'p1', self: 'p2', now: null, queue: [] });
+    assert.deepEqual(again.calls.filter(c => c[0] === 'popout'), [], 'not while untuned');
+    again.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: null, queue: [] });
+    again.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: null, queue: [] });
     await settle();
-    assert.deepEqual(again.calls.filter(c => c[0] === 'popout'), [['popout', true]], 'one open in this voice session');
-    again.setView({ inVoice: false, dj: null, now: null, queue: [] });
-    again.setView({ inVoice: true, dj: 'p1', self: 'p2', now: null, queue: [] });
+    assert.deepEqual(again.calls.filter(c => c[0] === 'popout'), [['popout', true]], 'one open in this tuned-in session');
+    again.setView({ tunedIn: false, listeners: 0, dj: null, now: null, queue: [] });
+    again.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: null, queue: [] });
     await settle();
-    assert.equal(again.calls.filter(c => c[0] === 'popout').length, 2, 'the next voice session');
+    assert.equal(again.calls.filter(c => c[0] === 'popout').length, 2, 'the next tuned-in session');
 });
 
 test('pop-out window: the large spectrum asks the room window for each frame; it stops when hidden or paused', async () => {
@@ -462,13 +485,13 @@ test('pop-out window: the large spectrum asks the room window for each frame; it
     win.document.visibilityState = 'visible';
     win.document.dispatchEvent(new (createDom().Event)('visibilitychange'));
     assert.equal(win.viz().running, true);
-    win.setView({ inVoice: true, dj: 'p1', self: 'p2', now: { id: 'a', title: 'Song A' }, paused: true, queue: [] });
+    win.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: { id: 'a', title: 'Song A' }, paused: true, queue: [] });
     win.tick();
     assert.equal(win.viz().running, false, 'paused');
-    // Out of voice: the window stays, with no music.
-    win.setView({ inVoice: false, dj: null, now: null, queue: [] });
+    // Left room: the window stays, with no music.
+    win.setView(null);
     assert.equal(win.el('music-bar').hidden, false);
-    assert.equal(win.el('music-title').textContent, 'Not in voice');
+    assert.equal(win.el('music-title').textContent, 'Not in a room');
 });
 
 test('pop-out window: no music on this PC (a null answer, for example while deafened) stops the loop; the 1 s check asks again', async () => {
@@ -499,7 +522,7 @@ test('pop-out window: no music on this PC (a null answer, for example while deaf
     win.hooks.viz(null);
     win.tick();
     assert.equal(win.viz().running, false);
-    win.setView({ inVoice: true, dj: 'p1', self: 'p2', now: { id: 'b', title: 'Song B' }, paused: false, queue: [] });
+    win.setView({ tunedIn: true, listeners: 1, dj: 'p1', self: 'p2', now: { id: 'b', title: 'Song B' }, paused: false, queue: [] });
     assert.equal(win.viz().running, true);
 });
 

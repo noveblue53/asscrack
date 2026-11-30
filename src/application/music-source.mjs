@@ -6,7 +6,7 @@
 // - No cache on disk (the cache option of the library stays unset) and no log of the library (its log has the URLs).
 // - Errors have a kind: 'refused' (YouTube does not play this video or list: private, removed, age, region) or
 //   'unavailable' (the library does not work: a YouTube change, no network).
-import { LIST_ID, MUSIC_LIMITS, VIDEO_ID } from '../network/music.mjs';
+import { LIST_ID, MUSIC_LIMITS, SPOTIFY_ID, VIDEO_ID } from '../network/music.mjs';
 import { youtubeStreamUrl } from './music-media.mjs';
 
 // The clients of YouTube that the source tries, in this order (MU-6). Measured on this PC on 2026-11-23 with a public
@@ -30,6 +30,74 @@ const text = value => {
     const s = value?.text ?? value?.toString?.();
     return typeof s === 'string' && s !== '[object Object]' ? s : '';
 };
+
+const HTML_ENTITIES = { '&amp;': '&', '&quot;': '"', '&#39;': "'", '&#x27;': "'", '&lt;': '<', '&gt;': '>' };
+const decodeHtml = value => String(value ?? '').replace(/&(?:amp|quot|#39|#x27|lt|gt);/gi, m => HTML_ENTITIES[m.toLowerCase()] ?? m);
+
+function metaContent(html, prop) {
+    const a = new RegExp(`<meta[^>]+property=["']${prop}["'][^>]+content=["']([^"']*)["']`, 'i').exec(html);
+    if (a) return decodeHtml(a[1]).trim();
+    const b = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+property=["']${prop}["']`, 'i').exec(html);
+    return b ? decodeHtml(b[1]).trim() : '';
+}
+
+export function parseSpotifyHtml(html) {
+    if (typeof html !== 'string' || !html) return null;
+    const nextMatch = /<script\b[^>]*\bid=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    if (nextMatch) {
+        try {
+            const data = JSON.parse(nextMatch[1]);
+            const entity = data?.props?.pageProps?.state?.data?.entity;
+            const title = text(entity?.name ?? entity?.title).trim();
+            if (title) {
+                const artists = Array.isArray(entity?.artists)
+                    ? entity.artists.map(a => text(a?.name).trim()).filter(Boolean)
+                    : [];
+                const durationSec = Number.isFinite(entity?.duration) && entity.duration > 0
+                    ? Math.round(entity.duration / 1000) : 0;
+                return { title, artists, durationSec };
+            }
+        } catch { /* fall through to HTML meta fallbacks */ }
+    }
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    if (titleMatch) {
+        const rawTitle = decodeHtml(titleMatch[1]).replace(/\s+/g, ' ').trim();
+        const songMatch = /^(.+?)\s*-\s*song(?:\s+and\s+lyrics)?\s+by\s+(.+?)\s*\|\s*Spotify$/i.exec(rawTitle);
+        if (songMatch) {
+            return { title: songMatch[1].trim(), artists: [songMatch[2].trim()].filter(Boolean), durationSec: 0 };
+        }
+    }
+    const ogTitle = metaContent(html, 'og:title');
+    if (ogTitle) {
+        const ogDesc = metaContent(html, 'og:description');
+        const artistPart = ogDesc && !/^Listen to\b/i.test(ogDesc) ? ogDesc.split('·')[0].trim() : '';
+        return { title: ogTitle, artists: artistPart ? [artistPart] : [], durationSec: 0 };
+    }
+    return null;
+}
+
+async function readCappedText(response, maxBytes = 512 * 1024) {
+    const reader = response?.body?.getReader?.();
+    if (!reader) return (await response.text()).slice(0, maxBytes);
+    const chunks = [];
+    let total = 0;
+    try {
+        while (total < maxBytes) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const take = Math.min(value.byteLength, maxBytes - total);
+            chunks.push(take === value.byteLength ? value : value.subarray(0, take));
+            total += take;
+            if (total >= maxBytes) {
+                await reader.cancel().catch(() => {});
+                break;
+            }
+        }
+    } finally {
+        reader.releaseLock?.();
+    }
+    return Buffer.concat(chunks).toString('utf8');
+}
 
 // load(): the youtubei.js module. evaluate(code): the sandbox (music-eval.mjs), gives { sig, n } or null.
 // fetch: the fetch of the library and of the probe. now(): the clock. log(level, text): the log of the app; it gets
@@ -184,5 +252,107 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
         throw sourceError(refused ? 'refused' : 'unavailable');
     }
 
-    return { describe, stream, loaded: () => session !== null };
+    function pickMusicSong(res, durationSec) {
+        let items = res?.songs?.contents ?? [];
+        if (!items.length && Array.isArray(res?.contents)) {
+            items = res.contents.flatMap(shelf => Array.isArray(shelf?.contents) ? shelf.contents : []);
+        }
+        const valid = items.filter(item => typeof item?.id === 'string' && VIDEO_ID.test(item.id));
+        if (!valid.length) return null;
+        if (durationSec > 0) {
+            const match = valid.find(item => {
+                const dur = Number(item?.duration?.seconds);
+                return Number.isFinite(dur) && dur > 0 && Math.abs(dur - durationSec) <= 15;
+            });
+            if (match) return match.id;
+        }
+        return valid[0].id;
+    }
+
+    function pickVideo(res) {
+        const items = (res?.videos ?? res?.results ?? [])
+            .map(v => ({ id: v?.video_id ?? v?.id, live: Boolean(v?.is_live || v?.is_upcoming) }))
+            .filter(v => typeof v.id === 'string' && VIDEO_ID.test(v.id));
+        if (!items.length) return null;
+        return (items.find(v => !v.live) ?? items[0]).id;
+    }
+
+    async function search(query, { music = false, durationSec = 0 } = {}) {
+        const q = String(query ?? '').trim().slice(0, 200);
+        if (!q) throw sourceError('link');
+        const yt = await innertube();
+        try {
+            if (music === true && typeof yt.music?.search === 'function') {
+                const mres = await withTimeout(yt.music.search(q, { type: 'song' })).catch(err => {
+                    log('INFO', `Music: YTMusic search failed: ${safe(err)}`);
+                    return null;
+                });
+                const songId = pickMusicSong(mres, durationSec);
+                if (songId) return { video: songId };
+            }
+            const searchQuery = music === true ? `${q} official audio` : q;
+            const vres = await withTimeout(yt.search(searchQuery, { type: 'video' }));
+            const videoId = pickVideo(vres);
+            if (videoId) return { video: videoId };
+            throw sourceError('not-found');
+        } catch (err) {
+            throw err?.kind ? err : sourceError('unavailable', safe(err));
+        }
+    }
+
+    async function fetchSpotifyEmbed(trackId) {
+        let url = `https://open.spotify.com/embed/track/${trackId}`;
+        const headers = { accept: 'text/html,*/*', 'user-agent': DESKTOP_AGENT };
+        for (let hop = 0; hop < 3; hop++) {
+            const response = await withTimeout(timedFetch(url, { headers, redirect: 'manual' }));
+            if (response.status >= 300 && response.status < 400) {
+                const loc = response.headers.get('location');
+                await response.body?.cancel?.().catch?.(() => {});
+                if (!loc) return null;
+                let next;
+                try { next = new URL(loc, url); } catch { return null; }
+                if (next.protocol !== 'https:' || next.hostname.toLowerCase() !== 'open.spotify.com') return null;
+                url = next.toString();
+                continue;
+            }
+            return response;
+        }
+        return null;
+    }
+
+    async function resolveSpotify(trackId) {
+        if (typeof trackId !== 'string' || !SPOTIFY_ID.test(trackId)) throw sourceError('link');
+        let meta = null;
+        try {
+            const response = await fetchSpotifyEmbed(trackId);
+            if (response?.status === 404) throw sourceError('not-found');
+            if (response?.ok) {
+                meta = parseSpotifyHtml(await readCappedText(response));
+            } else {
+                await response?.body?.cancel?.().catch?.(() => {});
+            }
+            if (!meta) {
+                const oembedUrl = `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${trackId}`)}`;
+                const oembedRes = await withTimeout(timedFetch(oembedUrl, {
+                    headers: { accept: 'application/json', 'user-agent': DESKTOP_AGENT },
+                    redirect: 'error'
+                }));
+                if (oembedRes.status === 404) throw sourceError('not-found');
+                if (oembedRes.ok) {
+                    const data = JSON.parse(await readCappedText(oembedRes, 64 * 1024));
+                    const title = text(data?.title).trim();
+                    if (title) meta = { title, artists: [], durationSec: 0 };
+                } else {
+                    await oembedRes.body?.cancel?.().catch?.(() => {});
+                }
+            }
+        } catch (err) {
+            throw err?.kind ? err : sourceError('unavailable', safe(err));
+        }
+        if (!meta?.title) throw sourceError('not-found');
+        const query = [meta.title, ...(meta.artists ?? [])].filter(Boolean).join(' ');
+        return await search(query, { music: true, durationSec: meta.durationSec ?? 0 });
+    }
+
+    return { describe, stream, search, resolveSpotify, loaded: () => session !== null };
 }
