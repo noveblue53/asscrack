@@ -21,14 +21,18 @@ function validOwn(own) {
 }
 
 function validStreak(streak) {
-    if (!streak || typeof streak !== 'object') return { current: 0, best: 0, lastWonDay: null, played: 0, won: 0 };
+    const emptyDist = Array(WORDLE_MAX_GUESSES).fill(0);
+    if (!streak || typeof streak !== 'object') return { current: 0, best: 0, lastWonDay: null, played: 0, won: 0, distribution: emptyDist };
     const int = v => Number.isInteger(v) && v >= 0 && v <= 10000 ? v : 0;
     const current = int(streak.current);
     const best = Math.max(current, int(streak.best));
     const played = int(streak.played);
     const won = Math.min(played, int(streak.won));
     const lastWonDay = typeof streak.lastWonDay === 'string' && parseDayMs(streak.lastWonDay) !== null ? streak.lastWonDay : null;
-    return { current, best, lastWonDay, played, won };
+    const distribution = Array.from({ length: WORDLE_MAX_GUESSES }, (_, i) =>
+        Array.isArray(streak.distribution) ? int(streak.distribution[i]) : 0
+    );
+    return { current, best, lastWonDay, played, won, distribution };
 }
 
 function validGroupStreak(gs) {

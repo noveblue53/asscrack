@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Daily Wordle Hard mode, high-contrast colors, invalid-guess shake, and guess distribution** (`src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/wordle-ui.js`, `src/application/wordle.css`, `src/application/index.html`, `src/application/wordle-window.html`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
+  - Added `validateHardGuess` in `wordle.mjs` and client-side Hard mode enforcement (`asscrack.wordleHardMode.v1`), high-contrast colorblind mode (`asscrack.wordleContrast.v1`, `data-wordle-contrast="high"`), `.shake` row animation on invalid guesses, and 1-6 guess distribution bars in `#wordle-stats` (`stats.distribution` persisted in `wordleStore`).
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/wordle.test.mjs test/wordle-ui.test.mjs test/wordle-popout.test.mjs` (`20` pass, `0` fail).
+
 - **Room-wide opt-in jukebox and top-of-chat "Now playing" strip** (`src/network/music.mjs`, `src/network/node.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-window-preload.cjs`, `src/application/music-popout.mjs`, `src/application/music.js`, `src/application/music-viz.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-relay.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-source.test.mjs`, `test/music-viz.test.mjs`):
   - Decoupled room music from voice channels into one room-wide opt-in jukebox (`JUKEBOX_CHANNEL`, `setTunedIn`, `listen` op, and `musicAuthorized`) so members can queue and listen without joining voice, and untuned peers receive no music frames.
   - Moved `#music-bar` to the top of the chat panel with a scrolling `.music-marquee` title and a `Tune in` / `Tuned in` toggle (`#music-listen`), showing a compact preview strip when a DJ is active while untuned.

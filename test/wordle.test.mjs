@@ -14,6 +14,7 @@ import {
     parseWordleLine,
     puzzleNumber,
     utcDay,
+    validateHardGuess,
     wordleRoomTag
 } from '../src/network/wordle.mjs';
 import { wordleStore } from '../src/application/wordle-store.mjs';
@@ -340,6 +341,72 @@ test('createWordle in NYT mode caches puzzle, never falls back to local word, re
         assert.equal(vCached.puzzleStatus, 'ready');
         assert.equal(vCached.status, 'won');
         assert.equal(vCached.answer, 'qwert');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('validateHardGuess enforces revealed green positions and yellow letter counts', () => {
+    assert.deepEqual(validateHardGuess('crane', []), { ok: true, error: null });
+
+    // Green position must match.
+    const greenFail = validateHardGuess('stare', [{ word: 'crane', marks: 'gbbbb' }]);
+    assert.equal(greenFail.ok, false);
+    assert.match(greenFail.error, /1st letter must be C/);
+
+    // Yellow letter must be included.
+    const yellowFail = validateHardGuess('stout', [{ word: 'crane', marks: 'bbbyb' }]);
+    assert.equal(yellowFail.ok, false);
+    assert.match(yellowFail.error, /must contain N/i);
+
+    // Duplicate yellow/green letter count must be preserved.
+    const dupFail = validateHardGuess('crept', [{ word: 'eerie', marks: 'yybbb' }]);
+    assert.equal(dupFail.ok, false);
+    assert.match(dupFail.error, /2 Es/i);
+
+    // Valid hard-mode guess passes.
+    assert.deepEqual(
+        validateHardGuess('creep', [
+            { word: 'crane', marks: 'ggbby' },
+            { word: 'eerie', marks: 'yybbb' }
+        ]),
+        { ok: true, error: null }
+    );
+});
+
+test('createWordle tracks 1-6 guess distribution and persists it in wordleStore', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'asscrack-wordle-dist-'));
+    try {
+        const file = join(dir, 'wordle.json');
+        const tag = wordleRoomTag('room-dist', 'Game Night');
+        let nowMs = Date.UTC(2026, 10, 29, 12, 0, 0);
+        const w = createWordle({
+            roomTag: tag,
+            selfPlayerId: 'dev-self',
+            selfName: () => 'Parker',
+            store: wordleStore(file),
+            now: () => nowMs
+        });
+        assert.deepEqual(w.state().stats.distribution, [0, 0, 0, 0, 0, 0]);
+
+        const ans1 = dailyWord(tag, '2026-11-29');
+        const wrong = WORDLE_ANSWERS.find(x => x !== ans1);
+        w.guess(wrong);
+        const v1 = w.guess(ans1);
+        assert.deepEqual(v1.stats.distribution, [0, 1, 0, 0, 0, 0]);
+
+        // Reload on next day and win in 1 guess.
+        nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+        const w2 = createWordle({
+            roomTag: tag,
+            selfPlayerId: 'dev-self',
+            selfName: () => 'Parker',
+            store: wordleStore(file),
+            now: () => nowMs
+        });
+        assert.deepEqual(w2.state().stats.distribution, [0, 1, 0, 0, 0, 0]);
+        const v2 = w2.guess(dailyWord(tag, '2026-11-30'));
+        assert.deepEqual(v2.stats.distribution, [1, 1, 0, 0, 0, 0]);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

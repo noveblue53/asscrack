@@ -19,6 +19,8 @@ const WORDLE_ELS = [
     { id: 'wordle-dialog', tag: 'dialog', children: [
         { id: 'wordle-title', tag: 'h2' },
         { id: 'wordle-day', tag: 'span' },
+        { id: 'wordle-hard-toggle', tag: 'button', attrs: { 'aria-pressed': 'false' } },
+        { id: 'wordle-contrast-toggle', tag: 'button', attrs: { 'aria-pressed': 'false' } },
         { id: 'wordle-close', tag: 'button' },
         { id: 'wordle-grid', tag: 'div' },
         { id: 'wordle-status', tag: 'p' },
@@ -467,4 +469,99 @@ test('wordle-ui keyboard marks status classes, promotes present to correct, and 
         assert.ok(cmpSpec(specificity(m[1]), themeSpec) > 0, `${m[1].trim()} (${specificity(m[1])}) must outrank ${themeBtnSel.trim()} (${themeSpec})`);
     }
     assert.match(wordleCss, /#wordle-keyboard\s+\.wordle-key:is\(\.correct,\s*\.present,\s*\.absent\)\s*\{[^}]*box-shadow:\s*none\s*;/);
+});
+
+test('wordle-ui supports high-contrast toggle, invalid-guess row shake, hard mode, and 1-6 guess distribution bars', async () => {
+    const clock = createClock();
+    const store = new Map([
+        ['asscrack.wordleHardMode.v1', '1'],
+        ['asscrack.wordleContrast.v1', 'high']
+    ]);
+    const localStorage = {
+        getItem: k => store.get(k) ?? null,
+        setItem: (k, v) => { store.set(k, String(v)); },
+        removeItem: k => { store.delete(k); }
+    };
+    const guesses = [{ word: 'crane', marks: 'gbybb' }];
+    let status = 'playing';
+    let guessCalls = 0;
+    const view = () => ({
+        day: '2026-11-30',
+        puzzleNumber: 1990,
+        puzzleStatus: 'ready',
+        puzzleSource: 'nyt',
+        puzzleError: null,
+        status,
+        guesses: [...guesses],
+        maxGuesses: 6,
+        answer: status === 'won' ? 'cigar' : null,
+        shared: false,
+        shareText: status === 'won' ? 'Wordle 2026-11-30 2/6\n🟩⬛🟨⬛⬛\n🟩🟩🟩🟩🟩' : null,
+        stats: { current: 2, best: 3, played: 5, won: 4, distribution: [1, 2, 1, 0, 0, 0] },
+        groupStreak: { current: 0, best: 0 },
+        scoreboard: [],
+        yesterday: null
+    });
+
+    const f = await loadRoomWindow({
+        clock,
+        localStorage,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => view(),
+            guessWordle: async word => {
+                guessCalls += 1;
+                if (word === 'zzzzz') throw new Error('Not in word list.');
+                guesses.push({ word, marks: 'ggggg' });
+                status = 'won';
+                return view();
+            },
+            markWordleShared: async () => view()
+        }
+    });
+    await f.login('Parker');
+
+    // Initial state restores localStorage preferences.
+    assert.equal(f.el('wordle-dialog').getAttribute('data-wordle-contrast'), 'high');
+    assert.equal(f.el('wordle-contrast-toggle').getAttribute('aria-pressed'), 'true');
+    assert.equal(f.el('wordle-hard-toggle').getAttribute('aria-pressed'), 'true');
+
+    // Toggle high-contrast off and back on.
+    f.el('wordle-contrast-toggle').click();
+    assert.equal(f.el('wordle-dialog').getAttribute('data-wordle-contrast'), null);
+    assert.equal(store.get('asscrack.wordleContrast.v1'), 'normal');
+    f.el('wordle-contrast-toggle').click();
+    assert.equal(f.el('wordle-dialog').getAttribute('data-wordle-contrast'), 'high');
+    assert.equal(store.get('asscrack.wordleContrast.v1'), 'high');
+
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+
+    // 1-6 guess distribution bars render in #wordle-stats.
+    const distRows = f.el('wordle-stats').querySelectorAll('.wordle-dist-row');
+    assert.equal(distRows.length, 6);
+    assert.equal(distRows[0].querySelector('.wordle-dist-count').textContent, '1');
+    assert.equal(distRows[1].querySelector('.wordle-dist-count').textContent, '2');
+
+    // Hard mode blocks guess violating green 'C' at pos 1 without calling guessWordle, and shakes row 1.
+    for (const ch of 'stare') f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(guessCalls, 0);
+    assert.match(f.el('wordle-status').textContent, /1st letter must be C/);
+    assert.equal(f.el('wordle-grid').children[1].classList.contains('shake'), true);
+
+    // Toggle hard mode off and submit valid winning guess.
+    f.el('wordle-hard-toggle').click();
+    assert.equal(store.get('asscrack.wordleHardMode.v1'), '0');
+    for (let i = 0; i < 5; i++) f.document.dispatchEvent(new f.Event('keydown', { key: 'Backspace' }));
+    for (const ch of 'cigar') f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(guessCalls, 1);
+    assert.equal(f.window.wordleUi.view().status, 'won');
+
+    // Winning guess row bar is highlighted with .current.
+    const updatedRows = f.el('wordle-stats').querySelectorAll('.wordle-dist-row');
+    assert.equal(updatedRows[1].querySelector('.wordle-dist-bar').classList.contains('current'), true);
 });

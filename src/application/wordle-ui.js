@@ -21,11 +21,26 @@
     const MARK_CLASS = { g: 'correct', y: 'present', b: 'absent' };
     const EMOJI_MARK = new Map([['🟩', 'correct'], ['🟨', 'present'], ['⬛', 'absent']]);
     const AVATAR_HASH = /^[a-f0-9]{16,64}$/i;
+    const HARD_KEY = 'asscrack.wordleHardMode.v1';
+    const CONTRAST_KEY = 'asscrack.wordleContrast.v1';
+    const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
+
+    function readPref(key) {
+        try { return window.localStorage?.getItem(key) ?? null; } catch { return null; }
+    }
+
+    function writePref(key, value) {
+        try { window.localStorage?.setItem(key, value); } catch { /* ignore */ }
+    }
 
     let view = null;
     let draft = '';
     let busy = false;
     let boardTab = 'today';
+    let hardMode = readPref(HARD_KEY) === '1';
+    let highContrast = readPref(CONTRAST_KEY) === 'high';
+    let shakeTimer = null;
+    const rowEls = [];
     const tiles = [];
     const keyButtons = new Map();
     const isReady = () => !view?.puzzleStatus || view.puzzleStatus === 'ready';
@@ -63,6 +78,7 @@
                 rowTiles.push(tile);
             }
             gridEl.append(row);
+            rowEls.push(row);
             tiles.push(rowTiles);
         }
     }
@@ -138,6 +154,22 @@
             box.append(element('span', 'wordle-stat-val', value), element('span', 'wordle-stat-label', label));
             statsEl.append(box);
         }
+        const dist = Array.isArray(s.distribution) ? s.distribution : [0, 0, 0, 0, 0, 0];
+        const maxDist = Math.max(1, ...dist);
+        const distWrap = element('div', 'wordle-dist');
+        const wonRow = view?.status === 'won' ? view.guesses?.length : 0;
+        for (let i = 0; i < ROWS; i++) {
+            const count = Number.isInteger(dist[i]) && dist[i] >= 0 ? dist[i] : 0;
+            const row = element('div', 'wordle-dist-row');
+            const track = element('div', 'wordle-dist-track');
+            const bar = element('div', count > 0 && i + 1 === wonRow ? 'wordle-dist-bar current' : 'wordle-dist-bar');
+            bar.style.width = count > 0 ? `${Math.max(10, Math.round((count / maxDist) * 100))}%` : '0%';
+            bar.append(element('span', 'wordle-dist-count', String(count)));
+            track.append(bar);
+            row.append(element('span', 'wordle-dist-label', String(i + 1)), track);
+            distWrap.append(row);
+        }
+        statsEl.append(distWrap);
     }
 
     function renderScoreboard() {
@@ -294,11 +326,75 @@
         }
     }
 
+    function applyPrefs() {
+        if (highContrast) dialog.setAttribute('data-wordle-contrast', 'high');
+        else dialog.removeAttribute('data-wordle-contrast');
+        byId('wordle-hard-toggle')?.setAttribute('aria-pressed', String(hardMode));
+        byId('wordle-contrast-toggle')?.setAttribute('aria-pressed', String(highContrast));
+    }
+
+    function triggerShake() {
+        const activeRow = (!view || view.status === 'playing') ? (view?.guesses?.length ?? 0) : -1;
+        const rowEl = rowEls[activeRow];
+        if (!rowEl) return;
+        rowEl.classList.remove('shake');
+        void rowEl.offsetWidth;
+        rowEl.classList.add('shake');
+        clearTimeout(shakeTimer);
+        shakeTimer = setTimeout(() => rowEl.classList.remove('shake'), 400);
+    }
+
+    // Keep in sync with validateHardGuess in src/network/wordle.mjs.
+    function validateHardGuess(guess, priorGuesses) {
+        const g = String(guess ?? '').trim().toLowerCase();
+        const requiredAt = Array(COLS).fill(null);
+        const minCounts = new Map();
+        for (const entry of priorGuesses ?? []) {
+            const pw = String(entry?.word ?? '').toLowerCase();
+            const pm = String(entry?.marks ?? '').toLowerCase();
+            if (pw.length !== COLS || pm.length !== COLS) continue;
+            const rowCounts = new Map();
+            for (let i = 0; i < COLS; i++) {
+                if (pm[i] === 'g') requiredAt[i] = pw[i];
+                if (pm[i] === 'g' || pm[i] === 'y') rowCounts.set(pw[i], (rowCounts.get(pw[i]) ?? 0) + 1);
+            }
+            for (const [ch, count] of rowCounts) {
+                if (count > (minCounts.get(ch) ?? 0)) minCounts.set(ch, count);
+            }
+        }
+        for (let i = 0; i < COLS; i++) {
+            if (requiredAt[i] && g[i] !== requiredAt[i]) {
+                return { ok: false, error: `${ORDINALS[i]} letter must be ${requiredAt[i].toUpperCase()}` };
+            }
+        }
+        const guessCounts = new Map();
+        for (const ch of g) guessCounts.set(ch, (guessCounts.get(ch) ?? 0) + 1);
+        for (const [ch, needed] of minCounts) {
+            if ((guessCounts.get(ch) ?? 0) < needed) {
+                const upper = ch.toUpperCase();
+                return {
+                    ok: false,
+                    error: needed > 1 ? `Guess must contain ${needed} ${upper}s` : `Guess must contain ${upper}`
+                };
+            }
+        }
+        return { ok: true, error: null };
+    }
+
     async function submitGuess() {
         if (busy || !view || !isReady() || view.status !== 'playing') return;
         if (draft.length !== COLS) {
             setDialogStatus('Not enough letters.');
+            triggerShake();
             return;
+        }
+        if (hardMode && view.guesses?.length) {
+            const check = validateHardGuess(draft, view.guesses);
+            if (!check.ok) {
+                setDialogStatus(check.error);
+                triggerShake();
+                return;
+            }
         }
         busy = true;
         setDialogStatus('');
@@ -308,6 +404,7 @@
             apply(next);
         } catch (err) {
             setDialogStatus(errorText(err));
+            triggerShake();
         } finally {
             busy = false;
         }
@@ -441,6 +538,7 @@
 
     buildGrid();
     buildKeyboard();
+    applyPrefs();
 
     keyboardEl.addEventListener('click', event => {
         const btn = event.target?.closest?.('.wordle-key');
@@ -464,6 +562,16 @@
         void open();
     });
     byId('wordle-close')?.addEventListener('click', close);
+    byId('wordle-hard-toggle')?.addEventListener('click', () => {
+        hardMode = !hardMode;
+        writePref(HARD_KEY, hardMode ? '1' : '0');
+        applyPrefs();
+    });
+    byId('wordle-contrast-toggle')?.addEventListener('click', () => {
+        highContrast = !highContrast;
+        writePref(CONTRAST_KEY, highContrast ? 'high' : 'normal');
+        applyPrefs();
+    });
     byId('wordle-retry')?.addEventListener('click', async () => {
         if (busy) return;
         busy = true;
