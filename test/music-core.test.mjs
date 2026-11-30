@@ -64,7 +64,7 @@ test('queue text and time', () => {
     assert.equal(lines.at(-1), 'DJ: name-p1');
     assert.equal(core.noticeText('unavailable'), 'YouTube source unavailable.');
     assert.equal(core.noticeText('not-found'), 'No matching track found.');
-    assert.equal(core.noticeText('spotify'), 'Only Spotify track links are supported.');
+    assert.equal(core.noticeText('spotify'), 'Only Spotify track, album, and playlist links are supported.');
     assert.equal(core.noticeText('link'), 'Not a supported link.');
     assert.equal(core.noticeText('other'), '');
 });

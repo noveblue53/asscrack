@@ -66,7 +66,7 @@
         limit: 'Too many adds. Wait a minute.',
         mix: "Mix playlists aren't supported.",
         'not-found': 'No matching track found.',
-        spotify: 'Only Spotify track links are supported.',
+        spotify: 'Only Spotify track, album, and playlist links are supported.',
         link: 'Not a supported link.'
     };
     const noticeText = kind => NOTICES[kind] ?? '';

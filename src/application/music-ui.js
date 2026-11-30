@@ -22,6 +22,8 @@
     const listenButton = byId('music-listen');
     const pauseButton = byId('music-pause');
     const skipButton = byId('music-skip');
+    const shuffleButton = byId('music-shuffle');
+    const loopButton = byId('music-loop');
     const stopButton = byId('music-stop');
     const volume = byId('music-volume');
     const ducking = byId('music-ducking');
@@ -30,6 +32,7 @@
     const count = byId('music-count');
     const form = byId('music-add-form');
     const link = byId('music-link');
+    const searchResults = byId('music-search-results');
     const filesButton = byId('music-files');
     const folderButton = byId('music-folder');
     const folderList = byId('music-folder-list');
@@ -145,7 +148,10 @@
             title.textContent = 'Not in a room';
             meta.textContent = '';
             if (listenButton) listenButton.hidden = true;
-            for (const button of [pauseButton, skipButton, stopButton]) button.hidden = true;
+            for (const button of [pauseButton, skipButton, shuffleButton, loopButton, stopButton]) {
+                if (button) button.hidden = true;
+            }
+            if (searchResults) { searchResults.replaceChildren(); searchResults.hidden = true; }
             count.textContent = '';
             count.hidden = true;
             list.replaceChildren();
@@ -174,6 +180,16 @@
         pauseButton.textContent = view.paused ? 'Play' : 'Pause';
         pauseButton.setAttribute('aria-pressed', String(view.paused === true));
         skipButton.hidden = !showTransport;
+        if (shuffleButton) {
+            shuffleButton.hidden = !mine;
+            shuffleButton.disabled = view.queue.length < 2;
+        }
+        if (loopButton) {
+            const looping = view.loop === 'track';
+            loopButton.hidden = !mine;
+            loopButton.setAttribute('aria-pressed', String(looping));
+            loopButton.textContent = looping ? 'Loop: Track' : 'Loop';
+        }
         stopButton.hidden = !mine;
         count.textContent = view.queue.length ? String(view.queue.length) : '';
         // 1.0.6: an empty badge (.count has a min-width and a background) drew a dark box at the right of Queue.
@@ -247,13 +263,69 @@
         return true;
     }
 
+    const isDirectLink = value => /^(?:https?:\/\/|spotify:|(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:open|play)\.spotify\.com)(?:\/|$))/i.test(value);
+
+    function clearSearchResults() {
+        if (!searchResults) return;
+        searchResults.replaceChildren();
+        searchResults.hidden = true;
+    }
+
+    function showSearchResults(items) {
+        if (!searchResults) return;
+        const rows = (Array.isArray(items) ? items : []).slice(0, 5).map(item => {
+            const row = element('li', 'music-search-item');
+            const pick = element('button', 'music-search-pick');
+            pick.type = 'button';
+            pick.dataset.video = item.video;
+            pick.append(element('span', 'music-search-title', item.title));
+            const info = [item.author, item.dur ? core.clock(item.dur) : ''].filter(Boolean).join(' · ');
+            if (info) pick.append(element('span', 'music-search-meta', info));
+            row.append(pick);
+            return row;
+        });
+        if (!rows.length) {
+            clearSearchResults();
+            return;
+        }
+        searchResults.replaceChildren(...rows);
+        searchResults.hidden = false;
+        queuePanel.hidden = false;
+        queueToggle.setAttribute('aria-expanded', 'true');
+    }
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (await addLink(link.value)) link.value = '';
+        const value = String(link.value ?? '').trim();
+        if (!value) { setStatus('Enter a link or search term.'); return; }
+        if (!isDirectLink(value) && typeof api.musicSearch === 'function') {
+            clearSearchResults();
+            setStatus('Searching…');
+            const result = await run(() => api.musicSearch(value));
+            if (!result) return;
+            if (result.ok === false) {
+                setStatus(core.noticeText(result.kind) || 'No matching track found.');
+                return;
+            }
+            setStatus('');
+            showSearchResults(result.results);
+            return;
+        }
+        clearSearchResults();
+        if (await addLink(value)) link.value = '';
+    });
+    searchResults?.addEventListener('click', async event => {
+        const pick = event.target?.closest?.('.music-search-pick');
+        const video = pick?.dataset?.video;
+        if (!video) return;
+        clearSearchResults();
+        if (await addLink(`https://www.youtube.com/watch?v=${video}`)) link.value = '';
     });
     listenButton?.addEventListener('click', () => run(() => api.musicListen?.(!(view?.tunedIn === true))));
     pauseButton.addEventListener('click', () => run(() => api.musicPause(!view?.paused)));
     skipButton.addEventListener('click', () => run(() => api.musicSkip()));
+    shuffleButton?.addEventListener('click', () => run(() => api.musicShuffle?.()));
+    loopButton?.addEventListener('click', () => run(() => api.musicLoop?.(view?.loop === 'track' ? 'off' : 'track')));
     stopButton.addEventListener('click', () => run(() => api.musicStop()));
     filesButton.addEventListener('click', async () => {
         const result = await run(() => api.musicAddFiles());

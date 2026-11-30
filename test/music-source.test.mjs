@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createYouTubeSource, parseSpotifyHtml, YOUTUBE_CLIENTS } from '../src/application/music-source.mjs';
+import { createYouTubeSource, parseSpotifyHtml, parseSpotifyListHtml, YOUTUBE_CLIENTS } from '../src/application/music-source.mjs';
 import { createMusicEval } from '../src/application/music-eval.mjs';
 import { attachMusic } from '../src/application/music-ipc.mjs';
 
@@ -457,7 +457,92 @@ test('music IPC: plaintext search and Spotify track links resolve to video IDs o
         assert.deepEqual(await call('asscrack:music-add', 'Rick Astley Never Gonna Give You Up'), { ok: true, sent: true });
         assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/track/${SP}`), { ok: true, sent: true });
         assert.deepEqual(adds, [{ video: V1 }, { video: V1 }], 'only validated video IDs go to node.music.add');
-        assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/playlist/${SP}`), { ok: false, kind: 'spotify' });
+        assert.deepEqual(await call('asscrack:music-add', `https://open.spotify.com/artist/${SP}`), { ok: false, kind: 'spotify' });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('Spotify playlist and album parsing and resolution: caps at 50 tracks and resolves via YouTube search', async () => {
+    const SP = '4cOdK2wGLETKBW3PvgPWqT';
+    const trackList = Array.from({ length: 65 }, (_, i) => ({
+        title: `Track ${i}`,
+        subtitle: `Artist ${i}`,
+        duration: 180000
+    }));
+    const listHtml = '<html><script id="__NEXT_DATA__" type="application/json">'
+        + JSON.stringify({ props: { pageProps: { state: { data: { entity: {
+            name: 'My Playlist',
+            trackList
+        } } } } } }) + '</script></html>';
+
+    const parsed = parseSpotifyListHtml(listHtml);
+    assert.equal(parsed.title, 'My Playlist');
+    assert.equal(parsed.tracks.length, 50, 'caps parsed Spotify playlist at 50 tracks');
+    assert.deepEqual(parsed.tracks[0], { title: 'Track 0', artists: ['Artist 0'], durationSec: 180 });
+
+    const { lib } = fakeLibrary({
+        musicSearchResults: { songs: { contents: [{ id: V1, duration: { seconds: 180 } }] } }
+    });
+    const source = createYouTubeSource({
+        load: async () => lib,
+        evaluate: async () => ({}),
+        fetch: async url => {
+            assert.equal(url, `https://open.spotify.com/embed/playlist/${SP}`);
+            return new Response(listHtml, { status: 200 });
+        }
+    });
+    const resolved = await source.resolveSpotifyList('playlist', SP);
+    assert.equal(resolved.videos.length, 50);
+    assert.equal(resolved.videos[0], V1);
+    await assert.rejects(source.resolveSpotifyList('artist', SP), err => err.kind === 'link');
+    await assert.rejects(source.resolveSpotifyList('album', 'bad'), err => err.kind === 'link');
+});
+
+test('YouTube searchCandidates: returns up to 5 non-live video matches for inline picker and IPC', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'music-ipc-picker-'));
+    try {
+        const videos = [
+            { video_id: 'live1234567', title: { text: 'Live Stream' }, author: { name: 'LiveCh' }, duration: { seconds: 0 }, is_live: true },
+            ...Array.from({ length: 7 }, (_, i) => ({
+                video_id: `vid${String(i).padStart(8, '0')}`,
+                title: { text: `Match ${i}` },
+                author: { name: `Artist ${i}` },
+                duration: { seconds: 100 + i },
+                is_live: false
+            }))
+        ];
+        const { lib } = fakeLibrary({ searchResults: { videos } });
+        const source = createYouTubeSource({ load: async () => lib, evaluate: async () => ({}) });
+        const candidates = await source.searchCandidates('test query', 5);
+        assert.equal(candidates.length, 5);
+        assert.deepEqual(candidates[0], { video: 'vid00000000', title: 'Match 0', author: 'Artist 0', dur: 100 });
+
+        const handlers = new Map();
+        const fakeNode = {
+            music: {
+                state: () => ({ tunedIn: false }),
+                playing: () => null, failed: () => {}, ended: () => {},
+                shuffle: () => ({ dj: 'pA', shuffled: true }),
+                setLoop: mode => ({ dj: 'pA', loop: mode })
+            }
+        };
+        attachMusic({
+            handle: (channel, fn) => handlers.set(channel, fn),
+            on: (channel, fn) => handlers.set(channel, fn),
+            getNode: () => fakeNode,
+            dialog: { showOpenDialog: async () => ({ canceled: true }) },
+            chosenFile: f => f,
+            settingsFile: () => path.join(dir, 'music-settings.json'),
+            evaluate: async () => ({}),
+            loadYouTube: async () => lib
+        });
+        const call = (channel, ...args) => handlers.get(channel)({}, ...args);
+        const res = await call('asscrack:music-search', 'test query');
+        assert.equal(res.ok, true);
+        assert.equal(res.results.length, 5);
+        assert.deepEqual(await call('asscrack:music-shuffle'), { dj: 'pA', shuffled: true });
+        assert.deepEqual(await call('asscrack:music-loop', 'track'), { dj: 'pA', loop: 'track' });
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

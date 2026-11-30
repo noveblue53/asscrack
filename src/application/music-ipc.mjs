@@ -82,12 +82,14 @@ export function attachMusic({ handle, on, getNode, getWindow = () => null, dialo
         const parsed = parseMusicInput(String(text ?? ''));
         if (parsed.error) return { ok: false, kind: parsed.error };
         let request = parsed;
-        if (parsed.query || parsed.spotify) {
+        if (parsed.query || parsed.spotify || parsed.spotifyList) {
             node();
             try {
                 request = parsed.spotify
                     ? await youtube.resolveSpotify(parsed.spotify)
-                    : await youtube.search(parsed.query);
+                    : parsed.spotifyList
+                        ? await youtube.resolveSpotifyList(parsed.spotifyList.type, parsed.spotifyList.id)
+                        : await youtube.search(parsed.query);
             } catch (err) {
                 const kind = ['not-found', 'refused', 'unavailable', 'link', 'spotify'].includes(err?.kind)
                     ? err.kind : 'unavailable';
@@ -98,6 +100,22 @@ export function attachMusic({ handle, on, getNode, getWindow = () => null, dialo
         const result = await node().add(request);
         if (result?.ok === false && KINDS.includes(result.kind)) journal('music', { event: 'error', source: 'youtube', kind: result.kind });
         return result;
+    });
+
+    control('asscrack:music-search', async (_event, query) => {
+        const parsed = parseMusicInput(String(query ?? ''));
+        if (parsed.error) return { ok: false, kind: parsed.error };
+        if (!parsed.query) return { ok: false, kind: 'link' };
+        node();
+        try {
+            const results = await youtube.searchCandidates(parsed.query, 5);
+            return { ok: true, results };
+        } catch (err) {
+            const kind = ['not-found', 'refused', 'unavailable', 'link'].includes(err?.kind)
+                ? err.kind : 'unavailable';
+            if (KINDS.includes(kind)) journal('music', { event: 'error', source: 'youtube', kind });
+            return { ok: false, kind };
+        }
     });
 
     control('asscrack:music-add-files', async event => {
@@ -146,6 +164,8 @@ export function attachMusic({ handle, on, getNode, getWindow = () => null, dialo
     control('asscrack:music-pause', (_event, paused) => node().pause(paused === true));
     control('asscrack:music-remove', (_event, id) => node().remove(String(id)));
     control('asscrack:music-move', (_event, id, to) => node().move(String(id), Number(to)));
+    control('asscrack:music-shuffle', () => node().shuffle());
+    control('asscrack:music-loop', (_event, mode) => node().setLoop(mode));
     control('asscrack:music-stop', () => {
         const view = node().stop();
         media.clear();

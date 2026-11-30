@@ -76,6 +76,36 @@ export function parseSpotifyHtml(html) {
     return null;
 }
 
+export function parseSpotifyListHtml(html) {
+    if (typeof html !== 'string' || !html) return null;
+    const nextMatch = /<script\b[^>]*\bid=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    if (!nextMatch) return null;
+    try {
+        const data = JSON.parse(nextMatch[1]);
+        const entity = data?.props?.pageProps?.state?.data?.entity;
+        const rawList = Array.isArray(entity?.trackList) ? entity.trackList : [];
+        const tracks = [];
+        for (const item of rawList) {
+            if (item?.isPlayable === false) continue;
+            const title = text(item?.title ?? item?.name).trim();
+            if (!title) continue;
+            const artists = Array.isArray(item?.artists)
+                ? item.artists.map(a => text(a?.name).trim()).filter(Boolean)
+                : typeof item?.subtitle === 'string'
+                    ? item.subtitle.split(/,\s*/).map(s => s.trim()).filter(Boolean)
+                    : [];
+            const durationSec = Number.isFinite(item?.duration) && item.duration > 0
+                ? Math.round(item.duration / 1000) : 0;
+            tracks.push({ title, artists, durationSec });
+            if (tracks.length >= MUSIC_LIMITS.playlist) break;
+        }
+        if (!tracks.length) return null;
+        return { title: text(entity?.name ?? entity?.title).trim(), tracks };
+    } catch {
+        return null;
+    }
+}
+
 async function readCappedText(response, maxBytes = 512 * 1024) {
     const reader = response?.body?.getReader?.();
     if (!reader) return (await response.text()).slice(0, maxBytes);
@@ -190,6 +220,20 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
                 if (out.length === 0) throw sourceError('refused');
                 return out;
             }
+            if (Array.isArray(request?.videos) && request.videos.length > 0) {
+                const valid = request.videos.filter(v => typeof v === 'string' && VIDEO_ID.test(v)).slice(0, MUSIC_LIMITS.playlist);
+                if (!valid.length) throw sourceError('refused');
+                const out = [];
+                for (let i = 0; i < valid.length; i += MUSIC_LIMITS.resolving) {
+                    const batch = valid.slice(i, i + MUSIC_LIMITS.resolving);
+                    const settled = await Promise.allSettled(batch.map(video => describe({ video })));
+                    for (const res of settled) {
+                        if (res.status === 'fulfilled' && res.value?.[0]) out.push(res.value[0]);
+                    }
+                }
+                if (out.length === 0) throw sourceError('refused');
+                return out;
+            }
         } catch (err) {
             throw err?.kind ? err : sourceError('unavailable', String(err?.message ?? err));
         }
@@ -300,8 +344,34 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
         }
     }
 
-    async function fetchSpotifyEmbed(trackId) {
-        let url = `https://open.spotify.com/embed/track/${trackId}`;
+    async function searchCandidates(query, limit = 5) {
+        const q = String(query ?? '').trim().slice(0, 200);
+        if (!q) throw sourceError('link');
+        const cap = Math.max(1, Math.min(10, Number(limit) || 5));
+        const yt = await innertube();
+        try {
+            const vres = await withTimeout(yt.search(q, { type: 'video' }));
+            const raw = (vres?.videos ?? vres?.results ?? [])
+                .map(v => ({
+                    video: v?.video_id ?? v?.id,
+                    title: text(v?.title) || 'YouTube video',
+                    author: text(v?.author?.name ?? v?.author),
+                    dur: Number(v?.duration?.seconds ?? v?.length_seconds) || 0,
+                    live: Boolean(v?.is_live || v?.is_upcoming)
+                }))
+                .filter(v => typeof v.video === 'string' && VIDEO_ID.test(v.video));
+            const preferred = raw.filter(v => !v.live);
+            const items = (preferred.length ? preferred : raw).slice(0, cap)
+                .map(({ video, title, author, dur }) => ({ video, title, author, dur }));
+            if (!items.length) throw sourceError('not-found');
+            return items;
+        } catch (err) {
+            throw err?.kind ? err : sourceError('unavailable', safe(err));
+        }
+    }
+
+    async function fetchSpotifyEmbed(kind, id) {
+        let url = `https://open.spotify.com/embed/${kind}/${id}`;
         const headers = { accept: 'text/html,*/*', 'user-agent': DESKTOP_AGENT };
         for (let hop = 0; hop < 3; hop++) {
             const response = await withTimeout(timedFetch(url, { headers, redirect: 'manual' }));
@@ -324,7 +394,7 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
         if (typeof trackId !== 'string' || !SPOTIFY_ID.test(trackId)) throw sourceError('link');
         let meta = null;
         try {
-            const response = await fetchSpotifyEmbed(trackId);
+            const response = await fetchSpotifyEmbed('track', trackId);
             if (response?.status === 404) throw sourceError('not-found');
             if (response?.ok) {
                 meta = parseSpotifyHtml(await readCappedText(response));
@@ -354,5 +424,38 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
         return await search(query, { music: true, durationSec: meta.durationSec ?? 0 });
     }
 
-    return { describe, stream, search, resolveSpotify, loaded: () => session !== null };
+    async function resolveSpotifyList(type, id) {
+        if (!['album', 'playlist'].includes(type) || typeof id !== 'string' || !SPOTIFY_ID.test(id)) throw sourceError('link');
+        let parsed = null;
+        try {
+            const response = await fetchSpotifyEmbed(type, id);
+            if (response?.status === 404) throw sourceError('not-found');
+            if (response?.ok) {
+                parsed = parseSpotifyListHtml(await readCappedText(response, 1024 * 1024));
+            } else {
+                await response?.body?.cancel?.().catch?.(() => {});
+            }
+        } catch (err) {
+            throw err?.kind ? err : sourceError('unavailable', safe(err));
+        }
+        if (!parsed?.tracks?.length) throw sourceError('not-found');
+        const tracks = parsed.tracks.slice(0, MUSIC_LIMITS.playlist);
+        const videos = [];
+        let unavailableErr = null;
+        for (let i = 0; i < tracks.length; i += MUSIC_LIMITS.resolving) {
+            const batch = tracks.slice(i, i + MUSIC_LIMITS.resolving);
+            const settled = await Promise.allSettled(batch.map(track => {
+                const q = [track.title, ...(track.artists ?? [])].filter(Boolean).join(' ');
+                return search(q, { music: true, durationSec: track.durationSec ?? 0 });
+            }));
+            for (const res of settled) {
+                if (res.status === 'fulfilled' && res.value?.video) videos.push(res.value.video);
+                else if (res.status === 'rejected' && res.reason?.kind === 'unavailable') unavailableErr ??= res.reason;
+            }
+        }
+        if (!videos.length) throw unavailableErr ?? sourceError('not-found');
+        return { videos };
+    }
+
+    return { describe, stream, search, searchCandidates, resolveSpotify, resolveSpotifyList, loaded: () => session !== null };
 }

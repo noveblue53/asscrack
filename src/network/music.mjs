@@ -57,7 +57,7 @@ const MAX_QUERY = 200
 const BARE_MUSIC_HOST = /^(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:open|play)\.spotify\.com)(?:\/|$)/i
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 const SPOTIFY_URI = /^spotify:([a-z]+):([^\s?#]+)/i
-const SPOTIFY_UNSUPPORTED = new Set(['album', 'playlist', 'artist', 'episode', 'show'])
+const SPOTIFY_UNSUPPORTED = new Set(['artist', 'episode', 'show'])
 
 // A link from the window: { video } or { list }, or { error: 'mix' | 'link' }. A link with a video and a list gives the
 // video (the link of one video in a playlist). Only the IDs leave this function.
@@ -92,6 +92,7 @@ export function parseMusicInput(text) {
     if (uri) {
         const type = uri[1].toLowerCase()
         if (type === 'track') return SPOTIFY_ID.test(uri[2]) ? { spotify: uri[2] } : { error: 'link' }
+        if (type === 'album' || type === 'playlist') return SPOTIFY_ID.test(uri[2]) ? { spotifyList: { type, id: uri[2] } } : { error: 'link' }
         return { error: 'spotify' }
     }
     if (URL_SCHEME.test(value) || BARE_MUSIC_HOST.test(value)) {
@@ -103,7 +104,10 @@ export function parseMusicInput(text) {
         if (!SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) return { error: 'link' }
         const parts = url.pathname.split('/').filter(Boolean)
         if (parts[0] && /^intl-[a-z0-9-]+$/i.test(parts[0])) parts.shift()
-        if (parts[0] === 'track' && parts.length === 2 && SPOTIFY_ID.test(parts[1])) return { spotify: parts[1] }
+        if (parts[0] === 'track') return parts.length === 2 && SPOTIFY_ID.test(parts[1]) ? { spotify: parts[1] } : { error: 'link' }
+        if (parts[0] === 'album' || parts[0] === 'playlist') {
+            return parts.length === 2 && SPOTIFY_ID.test(parts[1]) ? { spotifyList: { type: parts[0], id: parts[1] } } : { error: 'link' }
+        }
         if (SPOTIFY_UNSUPPORTED.has(parts[0])) return { error: 'spotify' }
         return { error: 'link' }
     }
@@ -157,11 +161,17 @@ export function parseMusicLine(m) {
             }
             const now = m.now === null || m.now === undefined ? null : parseItem(m.now)
             if (m.now !== null && m.now !== undefined && !now) return null
-            return { op: 'state', seq: m.seq, now, paused: m.paused === true, pos: seconds(m.pos), queue, yt: m.yt !== false }
+            return { op: 'state', seq: m.seq, now, paused: m.paused === true, pos: seconds(m.pos), queue, yt: m.yt !== false,
+                loop: m.loop === 'track' ? 'track' : 'off' }
         }
         case 'add':
-            if (typeof m.video === 'string' && m.list === undefined) return VIDEO_ID.test(m.video) ? { op: 'add', video: m.video } : null
-            if (typeof m.list === 'string' && m.video === undefined) return LIST_ID.test(m.list) ? { op: 'add', list: m.list } : null
+            if (typeof m.video === 'string' && m.list === undefined && m.videos === undefined) return VIDEO_ID.test(m.video) ? { op: 'add', video: m.video } : null
+            if (typeof m.list === 'string' && m.video === undefined && m.videos === undefined) return LIST_ID.test(m.list) ? { op: 'add', list: m.list } : null
+            if (Array.isArray(m.videos) && m.videos.length > 0 && m.videos.length <= MUSIC_LIMITS.playlist
+                && m.video === undefined && m.list === undefined
+                && m.videos.every(v => typeof v === 'string' && VIDEO_ID.test(v))) {
+                return { op: 'add', videos: m.videos }
+            }
             return null
         case 'skip':
         case 'remove':
@@ -228,22 +238,22 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
     function view() {
         const dj = activeDj()
         const empty = { self: selfId, dj: null, mine: false, tunedIn, listeners: tunedPeers.size + (tunedIn ? 1 : 0),
-            now: null, paused: false, pos: 0, queue: [], yt: true, adding: 0 }
+            now: null, paused: false, pos: 0, queue: [], yt: true, adding: 0, loop: 'off' }
         if (!dj) return empty
         if (dj === selfId) {
             return { ...empty, dj, mine: true, now: wireItem(own.now), paused: own.paused, pos: estimate(own, own.posAt),
-                queue: own.queue.map(wireItem), yt: own.yt, adding: resolving }
+                queue: own.queue.map(wireItem), yt: own.yt, adding: resolving, loop: own.loop }
         }
         const d = djs.get(dj)
         return { ...empty, dj, now: d.state.now, paused: d.state.paused, pos: estimate(d.state, d.at), queue: d.state.queue,
-            yt: d.state.yt }
+            yt: d.state.yt, loop: d.state.loop ?? 'off' }
     }
 
     const emit = () => { if (!stopped) changed(view()) }
 
     function stateLine() {
         return line('state', { seq: own.seq, now: wireItem(own.now), paused: own.paused, pos: estimate(own, own.posAt),
-            queue: own.queue.map(wireItem), yt: own.yt })
+            queue: own.queue.map(wireItem), yt: own.yt, loop: own.loop })
     }
 
     function share() {
@@ -266,7 +276,7 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
 
     // The members know the new DJ at once, also while its first add resolves.
     function becomeDj() {
-        own = { seq: 0, now: null, paused: false, pos: 0, posAt: now(), queue: [], yt: true, sent: false }
+        own = { seq: 0, now: null, paused: false, pos: 0, posAt: now(), queue: [], yt: true, loop: 'off', sent: false }
         arm()
         share()
     }
@@ -301,6 +311,14 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
     // item goes away (trackDone).
     function next(reason) {
         if (reason) done(reason)
+        if (reason === 'end' && own.loop === 'track' && own.now) {
+            own.pos = 0
+            own.posAt = now()
+            own.paused = false
+            share()
+            emit()
+            return
+        }
         own.now = own.queue.shift() ?? null
         own.pos = 0
         own.posAt = now()
@@ -330,9 +348,10 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
         }
         resolving++
         emit()
+        const req = request.video ? { video: request.video } : request.videos ? { videos: request.videos } : { list: request.list }
         let result
         try {
-            result = await resolve(request.video ? { video: request.video } : { list: request.list })
+            result = await resolve(req)
         } catch (err) {
             resolving--
             const kind = err?.kind === 'refused' ? 'refused' : 'unavailable'
@@ -350,7 +369,7 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
         if (!own) {
             // This node stopped as DJ while the add resolved (MU-1): the add goes to the DJ of the channel.
             const dj = activeDj()
-            if (dj && dj !== selfId) send(dj, line('add', request.video ? { video: request.video } : { list: request.list }))
+            if (dj && dj !== selfId) send(dj, line('add', req))
             return { ok: Boolean(dj), sent: true }
         }
         own.yt = true
@@ -406,6 +425,7 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
         own.posAt = now()
         own.paused = same && state.paused
         own.yt = state.yt
+        own.loop = state.loop === 'track' ? 'track' : 'off'
         share()
     }
 
@@ -499,11 +519,23 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
         if (!tunedIn) setTunedIn(true)
     }
 
-    // A YouTube add ({ video } or { list }). The DJ resolves it; this node is the DJ when the room has none.
+    // A YouTube add ({ video }, { list }, or { videos }). The DJ resolves it; this node is the DJ when the room has none.
     async function add(request) {
         checkActive()
-        const req = request?.video !== undefined ? { video: request.video } : { list: request?.list }
-        if (req.video !== undefined ? !VIDEO_ID.test(req.video) : !LIST_ID.test(req.list ?? '')) throw userError('Not a YouTube link.')
+        let req
+        if (request?.video !== undefined) {
+            if (!VIDEO_ID.test(request.video)) throw userError('Not a YouTube link.')
+            req = { video: request.video }
+        } else if (request?.videos !== undefined) {
+            const list = Array.isArray(request.videos) ? request.videos : []
+            if (list.length === 0 || list.length > MUSIC_LIMITS.playlist || !list.every(v => typeof v === 'string' && VIDEO_ID.test(v))) {
+                throw userError('Not a YouTube link.')
+            }
+            req = { videos: list }
+        } else {
+            if (!LIST_ID.test(request?.list ?? '')) throw userError('Not a YouTube link.')
+            req = { list: request.list }
+        }
         ensureTunedIn()
         const dj = activeDj()
         if (dj && dj !== selfId) {
@@ -580,6 +612,34 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
         return view()
     }
 
+    // DJ-only: Fisher-Yates shuffle of the upcoming queue (never touches now).
+    function shuffle(random = Math.random) {
+        checkActive()
+        if (activeDj() !== selfId) throw userError('Only the DJ can shuffle the queue.')
+        for (let i = own.queue.length - 1; i > 0; i--) {
+            const j = Math.floor(random() * (i + 1))
+            ;[own.queue[i], own.queue[j]] = [own.queue[j], own.queue[i]]
+        }
+        if (own.queue.length > 1) {
+            share()
+            emit()
+        }
+        return view()
+    }
+
+    // DJ-only: loop mode ('off' or 'track'). Passing no mode toggles.
+    function setLoop(mode) {
+        checkActive()
+        if (activeDj() !== selfId) throw userError('Only the DJ can change loop.')
+        const nextLoop = mode === 'track' ? 'track' : mode === 'off' ? 'off' : (own.loop === 'track' ? 'off' : 'track')
+        if (own.loop !== nextLoop) {
+            own.loop = nextLoop
+            share()
+            emit()
+        }
+        return view()
+    }
+
     // Stop: the DJ ends the music for all.
     function stopMusic() {
         if (activeDj() !== selfId) throw userError('Only the DJ can stop the music.')
@@ -634,6 +694,6 @@ export function createRoomMusic({ selfId, send = () => false, broadcast = () => 
     return { handle, opened, voiceChanged: () => {}, peerLeft, setTunedIn, isTunedIn: () => tunedIn,
         listenerPeers: () => [...tunedPeers, ...(tunedIn ? [selfId] : [])],
         hasListener: peerId => (peerId === selfId ? tunedIn : tunedPeers.has(peerId)),
-        add, addLocal, skip, pause, remove, move, stop: stopMusic,
+        add, addLocal, skip, pause, remove, move, shuffle, setLoop, stop: stopMusic,
         playing, ended, failed, progress, state: view, reset, close: stop, isDj: () => own !== null }
 }
