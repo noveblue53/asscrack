@@ -864,3 +864,169 @@ test('upnpPending() is false inside synchronous upnp event listeners for all ter
         await Promise.allSettled([igdPrivate.close(), igdPublic.close()])
     }
 })
+
+test('upnpMappingDescription formats unique descriptions and renewals reuse the same description', { timeout: 15000 }, async () => {
+    const { upnpMappingDescription } = await import('../src/network/port-mapper.mjs')
+    assert.equal(upnpMappingDescription({ localAddress: '192.168.0.10', publicPort: 47001 }), 'ASSCRACK-192.168.0.10-47001')
+    assert.equal(upnpMappingDescription({ localAddress: '192.168.0.11', publicPort: 47001 }), 'ASSCRACK-192.168.0.11-47001')
+    assert.equal(upnpMappingDescription({ publicPort: 47002 }), 'ASSCRACK-47002')
+    assert.equal(upnpMappingDescription({ localPort: 47003 }), 'ASSCRACK-47003')
+    assert.equal(upnpMappingDescription({ description: 'custom-label', localAddress: '192.168.0.10', publicPort: 47001 }), 'custom-label')
+
+    const igd = await startIgd({ externalIp: PUBLIC_IP })
+    const a = await createAsscrackNode({ room: 'u-desc-1', listen: LISTEN, discovery: false, upnp: true, upnpLeaseSeconds: 1, upnpClient: fakeClient(igd.port) })
+    const b = await createAsscrackNode({ room: 'u-desc-2', listen: LISTEN, discovery: false, upnp: true, upnpClient: fakeClient(igd.port) })
+    try {
+        const mapsA = () => igd.log.filter(r => r.action === 'AddPortMapping' && r.intPort === String(portOf(a)))
+        const mapsB = () => igd.log.filter(r => r.action === 'AddPortMapping' && r.intPort === String(portOf(b)))
+        await waitFor(() => mapsA().length >= 2 && mapsB().length >= 1)
+        assert.notEqual(mapsA()[0].desc, 'ASSCRACK')
+        assert.notEqual(mapsB()[0].desc, 'ASSCRACK')
+        assert.notEqual(mapsA()[0].desc, mapsB()[0].desc)
+        assert.equal(mapsA()[1].desc, mapsA()[0].desc)
+    } finally {
+        await Promise.allSettled([a.stop(), b.stop()])
+        await igd.close()
+    }
+})
+
+test('UPnP 718 port conflict retries with a different public port without NAT-PMP fallback and keeps localPort', { timeout: 15000 }, async () => {
+    const { EventEmitter } = await import('node:events')
+    let pmpCalls = 0
+    const pmpFactory = () => {
+        pmpCalls++
+        return Object.assign(new EventEmitter(), {
+            async externalIp() { return PUBLIC_IP },
+            async portMapping(opts) { return opts },
+            async portUnmapping() {},
+            async close() {}
+        })
+    }
+    let localPort = null
+    const igd = await startIgd({
+        externalIp: PUBLIC_IP,
+        onAdd: entry => {
+            if (localPort !== null && entry.extPort === String(localPort)) {
+                return { status: 500, errorCode: 718 }
+            }
+            return { status: 200 }
+        }
+    })
+    const a = await createAsscrackNode({
+        room: 'u-718', listen: LISTEN, discovery: false,
+        upnp: true, upnpClient: fakeClient(igd.port, { pmp: pmpFactory })
+    })
+    const b = await createAsscrackNode({ room: 'u-718', listen: LISTEN, discovery: false, fullNode: false })
+    try {
+        localPort = portOf(a)
+        const events = upnpEvents(a)
+        await waitFor(() => events.length === 1)
+        assert.equal(events[0].state, 'mapped')
+        assert.equal(events[0].ip, PUBLIC_IP)
+        const mappedPort = events[0].port
+        assert.notEqual(mappedPort, localPort)
+        assert.ok(mappedPort >= 49152 && mappedPort <= 65535, `expected ephemeral port, got ${mappedPort}`)
+        assert.equal(pmpCalls, 0, 'NAT-PMP fallback should not run on UPnP 718 conflict')
+
+        const adds = igd.log.filter(r => r.action === 'AddPortMapping')
+        assert.equal(adds.length, 2)
+        assert.equal(adds[0].extPort, String(localPort))
+        assert.equal(adds[0].intPort, String(localPort))
+        assert.equal(adds[1].extPort, String(mappedPort))
+        assert.equal(adds[1].intPort, String(localPort))
+        assert.deepEqual(a.publicAddrs(), [`/ip4/${PUBLIC_IP}/tcp/${mappedPort}`])
+
+        const ports = []
+        await b.libp2p.unhandle(DIALBACK_PROTOCOL)
+        await b.libp2p.handle(DIALBACK_PROTOCOL, async ({ stream }) => {
+            let text = ''
+            for await (const chunk of stream.source) {
+                text += Buffer.from(chunk.subarray()).toString('utf8')
+                if (text.includes('\n')) break
+            }
+            ports.push(JSON.parse(text.split('\n')[0]).port)
+            await stream.sink([new TextEncoder().encode(JSON.stringify({ ok: false }) + '\n')])
+        }, { runOnTransientConnection: true })
+        await b.connect(a.getMultiaddrs()[0])
+        await waitFor(() => ports.length === 1)
+        assert.deepEqual(ports, [mappedPort])
+
+        await a.stop()
+        const del = igd.log.find(r => r.action === 'DeletePortMapping')
+        assert.ok(del)
+        assert.equal(del.extPort, String(mappedPort))
+    } finally {
+        await Promise.allSettled([a.stop(), b.stop()])
+        await igd.close()
+    }
+})
+
+test('UPnP 724 after 718 stops cleanly without extra retries', { timeout: 15000 }, async () => {
+    let localPort = null
+    const igd = await startIgd({
+        externalIp: PUBLIC_IP,
+        onAdd: entry => {
+            if (localPort !== null && entry.extPort === String(localPort)) {
+                return { status: 500, errorCode: 718 }
+            }
+            return { status: 500, errorCode: 724 }
+        }
+    })
+    const a = await createAsscrackNode({
+        room: 'u-724', listen: LISTEN, discovery: false,
+        upnp: true, upnpClient: fakeClient(igd.port)
+    })
+    try {
+        localPort = portOf(a)
+        const events = upnpEvents(a)
+        await waitFor(() => events.length === 1)
+        assert.equal(events[0].state, 'none')
+        assert.equal(events[0].reason, 'router-error')
+        const adds = igd.log.filter(r => r.action === 'AddPortMapping')
+        assert.equal(adds.length, 2)
+    } finally {
+        await a.stop()
+        await igd.close()
+    }
+})
+
+test('NAT-PMP router-assigned external port is advertised, renewed, and unmapped', { timeout: 15000 }, async () => {
+    const { EventEmitter } = await import('node:events')
+    const assignedPort = 54321
+    const calls = []
+    const pmp = Object.assign(new EventEmitter(), {
+        async externalIp() {
+            calls.push(['externalIp'])
+            return PUBLIC_IP
+        },
+        async portMapping(opts) {
+            calls.push(['portMapping', { ...opts }])
+            return { ...opts, public: assignedPort }
+        },
+        async portUnmapping(opts) {
+            calls.push(['portUnmapping', { ...opts }])
+        },
+        async close() {}
+    })
+    const a = await createAsscrackNode({
+        room: 'pmp-assigned', listen: LISTEN, discovery: false,
+        upnp: true, upnpLeaseSeconds: 1,
+        upnpClient: fakeClient(1, { fail: 'Could not discover gateway', pmp: () => pmp })
+    })
+    try {
+        const events = upnpEvents(a)
+        await waitFor(() => events.length === 1)
+        assert.equal(events[0].state, 'mapped')
+        assert.equal(events[0].port, assignedPort)
+        assert.deepEqual(a.publicAddrs(), [`/ip4/${PUBLIC_IP}/tcp/${assignedPort}`])
+        await waitFor(() => calls.filter(c => c[0] === 'portMapping').length >= 2)
+        const renew = calls.filter(c => c[0] === 'portMapping')[1][1]
+        assert.equal(renew.public, assignedPort)
+        await a.stop()
+        const unmap = calls.find(c => c[0] === 'portUnmapping')
+        assert.ok(unmap)
+        assert.equal(unmap[1].public, assignedPort)
+    } finally {
+        await a.stop().catch(() => {})
+    }
+})

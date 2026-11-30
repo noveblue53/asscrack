@@ -9,6 +9,13 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Multi-PC UPnP collision fixes** (`src/network/port-mapper.mjs`, `src/network/node.mjs`, `src/application/friend-links.mjs`):
+  - Added unique per-host/port UPnP mapping descriptions (`ASSCRACK-<localIpv4>-<publicPort>`) via `upnpMappingDescription` so multiple PCs on one router do not overwrite each other's lease.
+  - Added UPnP port-conflict retry (`718`/`729`/conflict via `isPortConflictError`) in `node.mjs` to retry with a random ephemeral `publicPort` while keeping `localPort`, skipping NAT-PMP fallback on UPnP port conflicts, and honoring router-assigned external ports returned by NAT-PMP.
+  - Added deterministic per-device friend base port selection (`friendBasePortForDevice`) inside `47200..49151` when `basePort` is not overridden.
+  - Added failing-first tests in `test/upnp.test.mjs`, `test/friend-links.test.mjs`, and `test/helpers/fake-igd.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/upnp.test.mjs test/friend-links.test.mjs test/reopen-auto-upnp.test.mjs test/mobile-bridge.test.mjs` (`51` pass, `0` fail), full `npm test` (`1536` tests: `1518` pass, `18` skipped, `0` fail), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 ## 1.0.12 (2026-11-30): Security, reliability, mobile QR, and Windows 10 build hardening
 
 Release 1.0.12 is the twelfth update of 1.0.0. A 1.0.0 through 1.0.11 app gets it with the signed update

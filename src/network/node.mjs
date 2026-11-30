@@ -16,7 +16,7 @@ import { noise } from '@chainsafe/libp2p-noise'
 import { multiaddr } from '@multiformats/multiaddr'
 import { identify } from '@libp2p/identify'
 import { circuitRelayServer, circuitRelayTransport, RELAY_V2_HOP_CODEC } from '@libp2p/circuit-relay-v2'
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { isIPv4, isIPv6 } from 'node:net'
@@ -37,7 +37,7 @@ import { makeInvite, makeMemberInvite, makeRoomCode, validAddr, validPeerId } fr
 import { createKnockDesk, KNOCK_PROTOCOL } from './knock.mjs'
 import { knockChannel } from './knock-stream.mjs'
 import { DIALBACK_PROTOCOL, handleDialback, requestDialback, isGlobalUnicastIpv6, isPrivateIp, observedIp, peerAddrAllowed, tcpTarget } from './fullnode.mjs'
-import { selectUpnpLocalIpv4 } from './port-mapper.mjs'
+import { isPortConflictError, selectUpnpLocalIpv4 } from './port-mapper.mjs'
 
 export { FILE_PROTOCOL, FILE_SWARM_PROTOCOL, safeFileName } from './file-transfer.mjs'
 export { pickVoiceRelay, VOICE_PROTOCOL, VOICE_DIRECT_PROTOCOL } from './voice-relay.mjs'
@@ -2678,10 +2678,32 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 return
             }
             const local = localIpv4()
-            const opts = { publicPort: port, localPort: port, protocol: 'TCP', localAddress: local, ttl: upnpLeaseSeconds }
+            const UPNP_CONFLICT_RETRIES = 4
+            const tried = new Set([port])
+            let opts
+            let mapped
             upnpPhase = 'map'
-            await client.map(opts)
-            const state = { ip, port, local: local ?? 'auto', opts }
+            for (let attempt = 0; attempt <= UPNP_CONFLICT_RETRIES; attempt++) {
+                if (stopped || timedOut || !useUpnp || upnpRunId !== runId || !upnpAllowed()) return
+                let publicPort = port
+                if (attempt > 0) {
+                    do { publicPort = randomInt(49152, 65536) } while (tried.has(publicPort))
+                    tried.add(publicPort)
+                }
+                opts = { publicPort, localPort: port, protocol: 'TCP', localAddress: local, ttl: upnpLeaseSeconds }
+                try {
+                    mapped = await client.map(opts)
+                    break
+                } catch (err) {
+                    if (attempt < UPNP_CONFLICT_RETRIES && isPortConflictError(err)) continue
+                    throw err
+                }
+            }
+            const mappedPort = Number.isInteger(mapped?.public) && mapped.public >= 1 && mapped.public <= 65535
+                ? mapped.public
+                : opts.publicPort
+            const finalOpts = mappedPort === opts.publicPort ? opts : { ...opts, publicPort: mappedPort }
+            const state = { ip, port: mappedPort, local: local ?? 'auto', opts: finalOpts }
             if (stopped || timedOut || !useUpnp || upnpRunId !== runId || !upnpAllowed()) {
                 await upnpUnmap(state)
                 return
@@ -2689,7 +2711,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             upnpState = state
             scheduleUpnpRenewal(state)
             finishPhase()
-            upnpLog({ state: 'mapped', ip, port, local: state.local })
+            upnpLog({ state: 'mapped', ip, port: state.port, local: state.local })
             const line = nodeLine()
             for (const session of sessions.values()) session.send(line)
             // Sessions that exist already: ask again for a dial-back on the mapped port.
