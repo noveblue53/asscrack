@@ -122,7 +122,24 @@ export function createMusicTree({
         onEdgesChanged()
     }
 
-    function closeChild(childId) {
+    function removeFromFanout(peerId) {
+        if (activeDj !== selfId || !fanout) return false
+        const { removed, orphaned } = fanout.removePeer(peerId)
+        if (!removed) return false
+        const eligible = orphaned.filter(id => memberAllowed(id) && !deafened(id) && channelOf(id) === activeChannel)
+        if (eligible.length > 0) {
+            const decisions = fanout.reparent(eligible, id => ({
+                capable: isCapable(id)
+            }))
+            for (const { peerId: childId, decision } of decisions) {
+                sendAssign(childId, decision)
+            }
+        }
+        broadcastTree()
+        return true
+    }
+
+    function closeChild(childId, { keepInFanout = false } = {}) {
         const entry = childStreams.get(childId)
         if (!entry) return
         entry.closed = true
@@ -130,10 +147,11 @@ export function createMusicTree({
         entry.queue.end()
         try { entry.stream?.close?.() } catch {}
         forwarder?.removeChild(childId)
+        if (!keepInFanout) removeFromFanout(childId)
     }
 
     function closeAllChildren() {
-        for (const childId of [...childStreams.keys()]) closeChild(childId)
+        for (const childId of [...childStreams.keys()]) closeChild(childId, { keepInFanout: true })
     }
 
     function closeInbound() {
@@ -158,7 +176,7 @@ export function createMusicTree({
 
     function sendJoin() {
         if (stopped || !activeDj || activeDj === selfId || !activeChannel) return
-        if (!inVoice() || selfChannel() !== activeChannel) return
+        if (!inVoice() || deafened(selfId) || selfChannel() !== activeChannel) return
         sendCtrl(activeDj, 'join', { maxChildren: forwardingCap })
     }
 
@@ -186,8 +204,20 @@ export function createMusicTree({
     async function attachChild(childId, channel) {
         if (stopped || !activeDj || !activeChannel || channel !== activeChannel) return
         if (!memberAllowed(childId) || deafened(childId) || channelOf(childId) !== activeChannel) return
+        if (activeDj !== selfId) {
+            if (!inVoice() || selfChannel() !== activeChannel || deafened(selfId)) return
+            if (forwardingCap <= 0) return
+            if (!childStreams.has(childId) && childStreams.size >= forwardingCap) return
+        }
         if (!forwarder) resetForwarder()
-        closeChild(childId)
+        const existing = childStreams.get(childId)
+        if (existing && !existing.closed && existing.channel === channel) {
+            if (existing.stream && activeDj !== selfId) {
+                sendCtrl(activeDj, 'confirm', { child: childId })
+            }
+            return
+        }
+        closeChild(childId, { keepInFanout: true })
 
         const conn = connectionFor(childId)
         if (!conn) {
@@ -231,7 +261,7 @@ export function createMusicTree({
                 sendCtrl(activeDj, 'confirm', { child: childId })
             }
         } catch {
-            closeChild(childId)
+            closeChild(childId, { keepInFanout: true })
             if (activeDj === selfId && fanout) {
                 fanout.reportFailure(childId, selfId)
                 broadcastTree()
@@ -309,7 +339,7 @@ export function createMusicTree({
             return
         }
 
-        if (msg.channel !== activeChannel) return
+        if (!activeDj || !activeChannel || msg.channel !== activeChannel) return
 
         if (msg.op === 'join' && activeDj === selfId && fanout) {
             if (deafened(peerId) || channelOf(peerId) !== activeChannel) return
@@ -328,13 +358,35 @@ export function createMusicTree({
 
         if (msg.op === 'fail' && activeDj === selfId && fanout) {
             if (typeof msg.parent !== 'string' || !msg.parent) return
+            if (msg.parent === selfId) closeChild(peerId, { keepInFanout: true })
             fanout.reportFailure(peerId, msg.parent)
+            broadcastTree()
+            return
+        }
+
+        if (msg.op === 'cap' && activeDj === selfId && fanout) {
+            if (!Number.isInteger(msg.maxChildren)) return
+            const { ok, shed } = fanout.setForwardingCap(peerId, msg.maxChildren)
+            if (!ok) return
+            const eligible = shed.filter(id => memberAllowed(id) && !deafened(id) && channelOf(id) === activeChannel)
+            if (eligible.length > 0) {
+                const decisions = fanout.reparent(eligible, id => ({
+                    capable: isCapable(id)
+                }))
+                for (const { peerId: childId, decision } of decisions) {
+                    sendAssign(childId, decision)
+                }
+            }
             broadcastTree()
             return
         }
 
         if (msg.op === 'assign' && peerId === activeDj && activeDj !== selfId) {
             if (typeof msg.parent !== 'string' || !msg.parent) return
+            if (assignedParent === msg.parent && inboundStream) {
+                clearAttachTimer()
+                return
+            }
             closeInbound()
             assignedParent = msg.parent
             if (assignedParent !== activeDj) {
@@ -345,11 +397,11 @@ export function createMusicTree({
         }
 
         if (msg.op === 'attach') {
-            if (!activeDj && typeof msg.dj === 'string' && msg.dj && msg.channel === selfChannel() && inVoice()) {
-                djChanged(msg.dj, msg.channel)
-            }
-            if (!activeDj || channelOf(peerId) !== activeChannel || deafened(peerId)) return
-            if (forwardingCap <= 0 && activeDj !== selfId) return
+            if (activeDj === selfId || msg.dj !== activeDj) return
+            if (!inVoice() || selfChannel() !== activeChannel || deafened(selfId)) return
+            if (channelOf(peerId) !== activeChannel || deafened(peerId)) return
+            if (forwardingCap <= 0) return
+            if (!childStreams.has(peerId) && childStreams.size >= forwardingCap) return
             attachChild(peerId, msg.channel)
         }
     }
@@ -403,31 +455,28 @@ export function createMusicTree({
         if (inboundStream === stream) {
             inboundStream = null
             if (!stopped && activeDj && activeDj !== selfId && assignedParent === fromPeer &&
-                inVoice() && selfChannel() === activeChannel) {
+                inVoice() && !deafened(selfId) && selfChannel() === activeChannel) {
                 triggerFailover(fromPeer)
             }
         }
     }
 
     function peerLeft(peerId) {
-        closeChild(peerId)
+        closeChild(peerId, { keepInFanout: true })
         if (activeDj === selfId && fanout) {
-            const { removed, orphaned } = fanout.removePeer(peerId)
-            if (removed) {
-                if (orphaned.length > 0) {
-                    const decisions = fanout.reparent(orphaned, id => ({
-                        capable: isCapable(id)
-                    }))
-                    for (const { peerId: childId, decision } of decisions) {
-                        sendAssign(childId, decision)
-                    }
-                }
-                broadcastTree()
-            }
+            removeFromFanout(peerId)
             return
         }
-        if (assignedParent === peerId && activeDj && activeDj !== selfId && inVoice() && selfChannel() === activeChannel) {
+        if (assignedParent === peerId && activeDj && activeDj !== selfId && inVoice() && !deafened(selfId) &&
+            selfChannel() === activeChannel) {
             triggerFailover(peerId)
+        }
+    }
+
+    function peerVoiceChanged(peerId) {
+        if (stopped || !peerId || peerId === selfId || !activeChannel) return
+        if (!memberAllowed(peerId) || deafened(peerId) || channelOf(peerId) !== activeChannel) {
+            peerLeft(peerId)
         }
     }
 
@@ -445,11 +494,12 @@ export function createMusicTree({
     function setForwardingCap(cap) {
         const next = Number.isInteger(cap) ? Math.max(0, cap) : 0
         forwardingCap = next
-        if (next === 0) closeAllChildren()
-        if (activeDj === selfId && fanout) {
-            for (const id of [...childStreams.keys()]) {
-                fanout.setForwardingCap(id, next)
-            }
+        if (activeDj === selfId) return
+        if (childStreams.size > next) {
+            for (const id of [...childStreams.keys()].slice(next)) closeChild(id, { keepInFanout: true })
+        }
+        if (activeDj && activeChannel) {
+            sendCtrl(activeDj, 'cap', { maxChildren: next })
         }
     }
 
@@ -482,6 +532,7 @@ export function createMusicTree({
         sendFrame,
         djChanged,
         peerLeft,
+        peerVoiceChanged,
         channelChanged,
         setForwardingCap,
         hasLegacyListeners,

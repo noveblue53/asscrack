@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Music tree and multi-channel voice hardening** (`src/network/music-tree.mjs`, `src/network/node.mjs`, `test/music-tree.test.mjs`, `test/music-fanout-streams.test.mjs`):
+  - Deferred `musicTree.djChanged()` in `setVoice()` until after `voiceLine()` is sent on every session so joining a non-General voice channel from not-in-voice queues `voice` before `music-fanout` `join` while preserving `MU-4` last-position handoff; added `deafened(selfId)` guards in `sendJoin()`, `handleStream()`, and `peerLeft()`.
+  - Updated `channelOfPeer()` to return `null` when a peer is not in voice, added `peerVoiceChanged()` on `voice` control lines, and updated `closeChild()` (with `{ keepInFanout: true }` for re-attach and teardown) to remove departed or deafened peers from `fanout`, reparent eligible orphans, and avoid stream-teardown failover loops.
+  - Fixed `setForwardingCap()` so DJs do not overwrite direct children's caps or close direct children when `cap === 0`, while non-DJ forwarders shed excess children and send `{ op: 'cap' }` to the DJ for reparenting.
+  - Removed `op: 'attach'` DJ spoofing when `!activeDj` and enforced `forwardingCap` and voice-state checks in `attachChild()` and `handleLine()`.
+  - Added `test/music-tree.test.mjs` and integration tests in `test/music-fanout-streams.test.mjs`.
+  - Verified (`127.0.0.1`): `node --test test/music-tree.test.mjs test/music-fanout.test.mjs test/music-fanout-streams.test.mjs test/music.test.mjs` (`35` pass, `0` fail); `npm test` (`1472` tests: `1435` pass, `18` skipped, `19` fail — `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also failing on `origin/main` `0dc80e9`, and `11` parallel-load timing failures across `test/friend-journal.test.mjs`, `test/friends-offline.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-relay.test.mjs`, `test/transfer-resume-restart.test.mjs`, `test/upnp.test.mjs`, and `test/voice-start.test.mjs` that passed `51`/`51` when run together).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.
