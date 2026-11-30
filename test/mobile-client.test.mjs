@@ -138,7 +138,8 @@ function loadMobileApp({ fetchImpl, storage = {}, standalone = false } = {}) {
                 { id: 'pair-token', tag: 'input' },
                 { id: 'pair-label', tag: 'input' },
                 { id: 'pair-error', hidden: true },
-                { id: 'pair-submit', tag: 'button' }
+                { id: 'pair-submit', tag: 'button' },
+                { id: 'pair-install-btn', tag: 'button' }
             ] }
         ] },
         { id: 'app-screen', hidden: true, children: [
@@ -182,7 +183,8 @@ function loadMobileApp({ fetchImpl, storage = {}, standalone = false } = {}) {
             { id: 'install-modal', hidden: true, children: [
                 { id: 'install-close', tag: 'button' },
                 { id: 'install-prompt-btn', tag: 'button', hidden: true },
-                { id: 'install-cert-link', tag: 'a' }
+                { id: 'install-cert-link', tag: 'a' },
+                { id: 'install-skip-btn', tag: 'button' }
             ] },
             { id: 'image-modal', hidden: true, children: [{ id: 'image-modal-img', tag: 'img' }] }
         ] }
@@ -628,14 +630,24 @@ test('mobile PWA: extracts pairing URL token, opens/closes install modal, wires 
     const app = loadMobileApp({ standalone: false });
     try {
         await flush();
+        assert.equal(app.el('install-modal').hidden, false);
         assert.equal(app.el('install-open-btn').hidden, false);
+        assert.equal(app.el('pair-install-btn').hidden, false);
+
+        app.el('install-skip-btn').click();
         assert.equal(app.el('install-modal').hidden, true);
+        assert.equal(app.window.localStorage.getItem('asscrack.installPrompted.v1'), '1');
 
         app.el('install-open-btn').click();
         assert.equal(app.el('install-modal').hidden, false);
 
         const esc = new app.Event('keydown');
         esc.key = 'Escape';
+        app.document.dispatchEvent(esc);
+        assert.equal(app.el('install-modal').hidden, true);
+
+        app.el('pair-install-btn').click();
+        assert.equal(app.el('install-modal').hidden, false);
         app.document.dispatchEvent(esc);
         assert.equal(app.el('install-modal').hidden, true);
 
@@ -653,10 +665,23 @@ test('mobile PWA: extracts pairing URL token, opens/closes install modal, wires 
         app.mocks.restore();
     }
 
+    const repeatApp = loadMobileApp({
+        standalone: false,
+        storage: { 'asscrack.installPrompted.v1': '1' }
+    });
+    try {
+        await flush();
+        assert.equal(repeatApp.el('install-modal').hidden, true);
+    } finally {
+        repeatApp.mocks.restore();
+    }
+
     const standaloneApp = loadMobileApp({ standalone: true });
     try {
         await flush();
+        assert.equal(standaloneApp.el('install-modal').hidden, true);
         assert.equal(standaloneApp.el('install-open-btn').hidden, true);
+        assert.equal(standaloneApp.el('pair-install-btn').hidden, true);
     } finally {
         standaloneApp.mocks.restore();
     }

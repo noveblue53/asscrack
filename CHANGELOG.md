@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile preliminary Add to Home Screen onboarding** (`src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-client.test.mjs`):
+  - Auto-opens `#install-modal` once on first visit in a normal browser tab (`asscrack.installPrompted.v1` in `localStorage`), adds `#install-skip-btn` ("Continue in browser") and `#pair-install-btn` ("Add to Home Screen…") on the pairing screen, and hides both install buttons in standalone mode.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-client.test.mjs test/mobile-bridge.test.mjs test/build-scripts.test.mjs` (`21` pass, `0` fail); `npm test` (`1549` tests: `1526` pass, `18` skipped, `5` contention timeouts in `music-fanout-streams`, `music-relay`, `screen-audio`, and `upnp` that passed `49/49` on re-run).
+
 - **Mobile PWA Home Screen installability and persistent Bridge Root CA** (`src/application/mobile-cert.mjs`, `src/application/mobile-bridge.mjs`, `src/mobile/sw.js`, `src/mobile/manifest.json`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/transport.js`, `src/mobile/app.js`, `src/mobile/apple-touch-icon.png`, `src/mobile/icon-192.png`, `src/mobile/icon-512.png`):
   - Added a persistent ECDSA P-256 Local Bridge Root CA (`ca.json`, `CN=ASSCRACK Mobile Bridge CA`) in `mobile-cert.mjs` that signs leaf server certificates (`cert.json`) across SAN regenerations.
   - Exposed public `GET /ca.cer` (`application/x-x509-ca-cert`), opaque PNG Home Screen icons (`/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`), and `/sw.js` with `Service-Worker-Allowed: /` in `mobile-bridge.mjs`.

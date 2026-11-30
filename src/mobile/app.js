@@ -16,6 +16,7 @@ const THEMES = {
 };
 const THEME_KEY = 'asscrack.theme.v1';
 const CRT_KEY = 'asscrack.crt.v1';
+const INSTALL_SEEN_KEY = 'asscrack.installPrompted.v1';
 const NAME_COLORS = 8;
 const GROUP_MS = 5 * 60 * 1000;
 
@@ -26,6 +27,7 @@ const pairTokenInput = byId('pair-token');
 const pairLabelInput = byId('pair-label');
 const pairError = byId('pair-error');
 const pairSubmit = byId('pair-submit');
+const pairInstallBtn = byId('pair-install-btn');
 
 const themeColorMeta = byId('theme-color-meta');
 const roomTitle = byId('room-title');
@@ -67,6 +69,7 @@ const themeCrtToggle = byId('theme-crt');
 const installOpenBtn = byId('install-open-btn');
 const installModal = byId('install-modal');
 const installCloseBtn = byId('install-close');
+const installSkipBtn = byId('install-skip-btn');
 const installPromptBtn = byId('install-prompt-btn');
 
 const imageModal = byId('image-modal');
@@ -726,7 +729,21 @@ themeCrtToggle?.addEventListener('change', () => {
 });
 
 const isStandalone = window.navigator?.standalone === true || window.matchMedia?.('(display-mode: standalone)')?.matches === true;
-if (installOpenBtn && isStandalone) installOpenBtn.hidden = true;
+if (isStandalone) {
+    if (installOpenBtn) installOpenBtn.hidden = true;
+    if (pairInstallBtn) pairInstallBtn.hidden = true;
+}
+
+function dismissInstallModal() {
+    if (installModal) installModal.hidden = true;
+    writeStorage(INSTALL_SEEN_KEY, '1');
+}
+
+function maybeShowPreliminaryInstall() {
+    if (!isStandalone && !readStorage(INSTALL_SEEN_KEY) && installModal) {
+        installModal.hidden = false;
+    }
+}
 
 let deferredInstallPrompt = null;
 window.addEventListener?.('beforeinstallprompt', ev => {
@@ -750,8 +767,12 @@ installOpenBtn?.addEventListener('click', () => {
     roomsDrawer.hidden = true;
     if (installModal) installModal.hidden = false;
 });
-installCloseBtn?.addEventListener('click', () => { if (installModal) installModal.hidden = true; });
-installModal?.addEventListener('click', ev => { if (ev.target === installModal) installModal.hidden = true; });
+pairInstallBtn?.addEventListener('click', () => {
+    if (installModal) installModal.hidden = false;
+});
+installCloseBtn?.addEventListener('click', dismissInstallModal);
+installSkipBtn?.addEventListener('click', dismissInstallModal);
+installModal?.addEventListener('click', ev => { if (ev.target === installModal) dismissInstallModal(); });
 
 whisperClear.addEventListener('click', () => {
     state.whisperTarget = null;
@@ -787,7 +808,7 @@ document.addEventListener('keydown', ev => {
     } else if (themeModal && !themeModal.hidden) {
         themeModal.hidden = true;
     } else if (installModal && !installModal.hidden) {
-        installModal.hidden = true;
+        dismissInstallModal();
     } else if (!roomsDrawer.hidden) {
         roomsDrawer.hidden = true;
     } else if (!membersDrawer.hidden) {
@@ -811,6 +832,7 @@ async function boot() {
             await transport.pair(token);
         } catch (err) {
             showPairScreen(err.message);
+            maybeShowPreliminaryInstall();
             return;
         }
     }
@@ -820,6 +842,7 @@ async function boot() {
     } catch {
         showPairScreen();
     }
+    maybeShowPreliminaryInstall();
 }
 
 void boot();
