@@ -4,7 +4,8 @@
 
 # ASSCRACK
 
-**Voice, chat, files and screen share for you and your friends.<br>No server, no sign-up. Just your PCs.**
+**Carve out your own crack of the internet.**<br>
+<sub>Voice, chat, files, music, and screen share for you and your friends — no server, no sign-up, just your PCs.</sub>
 
 <sub><b>A</b>utomated <b>S</b>erver <b>S</b>witch in <b>C</b>ase <b>R</b>elays <b>A</b>re <b>C</b>rashed or <b>K</b>illed</sub>
 
@@ -61,25 +62,30 @@ Windows SmartScreen may warn you the first time: click <b>More info → Run anyw
   </tr>
 </table>
 
-<sub>Shown in the Aero Classic theme, or Aero Night if your GitHub is in dark mode. The app has six themes.</sub>
+<sub>Shown in the Aero Classic theme, or Aero Night if your GitHub is in dark mode. The app has nine themes, plus an optional CRT scanlines mode.</sub>
 
 ## What you get
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Voice</b><br>Push-to-talk or voice activity, with noise suppression and echo cancellation.</td>
+    <td width="33%" valign="top"><b>Voice</b><br>Push-to-talk or voice activity, with noise suppression, echo cancellation, and live oscilloscopes.</td>
     <td width="33%" valign="top"><b>Voice channels</b><br>Split up for a match, then meet back in General.</td>
-    <td width="33%" valign="top"><b>Chat with history</b><br>Channels, quotes, search, links and images. Saved rooms keep their history.</td>
+    <td width="33%" valign="top"><b>Chat with history</b><br>Channels, quotes, search, links, and images. Saved rooms keep their encrypted local history.</td>
   </tr>
   <tr>
-    <td valign="top"><b>File sharing</b><br>Drop a file in. Big downloads pick up where they left off.</td>
-    <td valign="top"><b>Screen share</b><br>Show your game or your desktop to the room.</td>
-    <td valign="top"><b>Friends</b><br>A friends list, invites, and knock-to-join for rooms.</td>
+    <td valign="top"><b>Daily Wordle</b><br>Play the real NYT Daily Wordle together with a room scoreboard, avatars, group streaks, and chat result cards.</td>
+    <td valign="top"><b>Mobile browser client</b><br>Pair your phone by QR code over HTTPS and install it to your Home Screen with desktop-parity themes.</td>
+    <td valign="top"><b>Room music & visualizer</b><br>Play YouTube links or local audio files for the voice channel with tree forwarding and a visualizer.</td>
   </tr>
   <tr>
+    <td valign="top"><b>File sharing</b><br>Drop a file in. Big transfers swarm across peers and pick up where they left off.</td>
+    <td valign="top"><b>Screen share</b><br>Share up to three screens at once with audio and peer forwarding for up to 24 viewers.</td>
+    <td valign="top"><b>Interactive network map</b><br>See direct and relay links, profile pictures, and drag nodes around with spring physics.</td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Friends & roles</b><br>Friends list, device invites, knock-to-join, and Owner/Admin/Member permissions.</td>
     <td valign="top"><b>One portable folder</b><br>All your data sits in one folder next to the app.</td>
-    <td valign="top"><b>Signed updates</b><br>New versions install from inside the app with one click.</td>
-    <td valign="top"><b>Diagnostics on your terms</b><br>A report leaves your PC only when you click Send.</td>
+    <td valign="top"><b>Signed updates</b><br>New versions install from inside the app with one click, and diagnostics leave your PC only when you send them.</td>
   </tr>
 </table>
 

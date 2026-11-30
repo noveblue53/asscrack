@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.13 (2026-11-30): Real NYT Daily Wordle, Mobile PWA desktop-parity UI, network map avatars, and multi-PC UPnP
+
+Release 1.0.13 is the thirteenth update of 1.0.0. A 1.0.0 through 1.0.12 app gets it with the signed update
+(Settings, About ASSCRACK, Check now). Since 1.0.12, the app has these new items:
+
 - **Real NYT Daily Wordle sync and full valid-guess dictionary** (`src/network/wordle.mjs`, `src/network/wordle-words.mjs`, `src/network/wordle-valid-words.txt`, `src/network/node.mjs`, `src/application/wordle-store.mjs`, `src/application/main.js`, `src/application/wordle-ui.js`, `src/application/index.html`, `src/application/wordle-window.html`, `src/application/wordle.css`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
   - Switched Desktop Wordle to fetch and cache the official NYT Daily Wordle (`nytimes.com/svc/wordle/v2/YYYY-MM-DD.json`) per UTC date (`fetchNytWordle`), matching NYT puzzle numbering (`2021-06-19` epoch), and added a loading/retry state (`#wordle-retry`) when NYT is unreachable instead of falling back to a local word.
   - Expanded `WORDLE_VALID` to the full 14,855-word valid-guess list (`wordle-valid-words.txt`) and always accept the fetched NYT solution.
