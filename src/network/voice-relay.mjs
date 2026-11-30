@@ -191,8 +191,8 @@ export function createVoiceRelay({ libp2p, selfId, hostId, voicePeers, connectio
     // peerId -> number of reopens in a row, and peerId -> timer of the next reopen.
     const directReopens = new Map()
     const directReopenTimers = new Map()
-    // Receiver side: the inbound direct streams.
-    const directIn = new Set()
+    // Receiver side: peerId -> inbound direct stream entry.
+    const directIn = new Map()
     // origin -> { set, order } of the last sequence numbers.
     const seen = new Map()
     let directSent = 0
@@ -525,10 +525,16 @@ export function createVoiceRelay({ libp2p, selfId, hostId, voicePeers, connectio
     function handleDirect({ stream, connection }) {
         if (stopped) { stream.abort?.(new Error('stopped')); return }
         const peerId = connection.remotePeer.toString()
+        const old = directIn.get(peerId)
+        if (old) {
+            directIn.delete(peerId)
+            old.stream.abort?.(new Error('replaced'))
+        }
         const entry = { stream, peerId, originWarned: false }
-        directIn.add(entry)
+        directIn.set(peerId, entry)
         // This side only reads. Do not close the write side: the sender reads the end of the stream as a close.
         readFrames(stream.source, body => {
+            if (directIn.get(peerId) !== entry) return
             const frame = decodeBody(body)
             if (!frame) return
             if (frame.origin !== peerId) {
@@ -541,7 +547,9 @@ export function createVoiceRelay({ libp2p, selfId, hostId, voicePeers, connectio
             }
             directReceived++
             deliver(frame)
-        }, warnOversize).catch(() => {}).finally(() => directIn.delete(entry))
+        }, warnOversize).catch(() => {}).finally(() => {
+            if (directIn.get(peerId) === entry) directIn.delete(peerId)
+        })
     }
 
     // The peers with a working direct stream from this node.
@@ -560,9 +568,15 @@ export function createVoiceRelay({ libp2p, selfId, hostId, voicePeers, connectio
 
     // Closes the inbound direct streams of one peer, or of all peers when peerId is undefined.
     function closeDirectIn(peerId) {
-        for (const e of [...directIn]) {
-            if (peerId !== undefined && e.peerId !== peerId) continue
-            directIn.delete(e)
+        if (peerId !== undefined) {
+            const e = directIn.get(peerId)
+            if (!e) return
+            directIn.delete(peerId)
+            e.stream.abort?.(new Error('closed'))
+            return
+        }
+        for (const [id, e] of [...directIn]) {
+            directIn.delete(id)
             e.stream.abort?.(new Error('closed'))
         }
     }
@@ -657,7 +671,7 @@ export function createVoiceRelay({ libp2p, selfId, hostId, voicePeers, connectio
         if (protectedRoom && !isRelay()) for (const peerId of [...members.keys()]) closeInboundVoice(peerId)
         if (protectedRoom && !selfInVoice()) closeDirectIn()
         // G6: no inbound direct stream from a peer in a different channel.
-        for (const e of [...directIn]) if (channelOf(e.peerId) !== selfChannel()) closeDirectIn(e.peerId)
+        for (const peerId of [...directIn.keys()]) if (channelOf(peerId) !== selfChannel()) closeDirectIn(peerId)
         reconcileUpstreams()
         refreshDirect()
     }

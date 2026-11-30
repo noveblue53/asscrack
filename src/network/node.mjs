@@ -1676,7 +1676,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return
         }
         voiceRelay.handle(data)
-    }, { runOnTransientConnection: true })
+    }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
 
     // Direct voice frames only from a peer with an open session. The receiver never forwards them.
     await node.handle(VOICE_DIRECT_PROTOCOL, async data => {
@@ -1685,7 +1685,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return
         }
         voiceRelay.handleDirect(data)
-    }, { runOnTransientConnection: true })
+    }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
 
     // MU-2: the music streams have the rules of the voice streams.
     await node.handle(MUSIC_PROTOCOL, async data => {
@@ -1694,14 +1694,14 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return
         }
         musicRelay.handle(data)
-    }, { runOnTransientConnection: true })
+    }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
     await node.handle(MUSIC_DIRECT_PROTOCOL, async data => {
         if (!await voiceAuthorized(data, true)) {
             data.stream.abort?.(new Error('Music is not authorized'))
             return
         }
         musicRelay.handleDirect(data)
-    }, { runOnTransientConnection: true })
+    }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
     await node.handle(MUSIC_FANOUT_PROTOCOL, async data => {
         const peerId = data.connection.remotePeer.toString()
         if (!musicFanoutActive || !sessions.has(peerId) || !memberAllowed(peerId) || !voiceState.inVoice ||
@@ -1710,7 +1710,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             return
         }
         await musicTree.handleStream(data)
-    }, { runOnTransientConnection: true })
+    }, { runOnTransientConnection: true, maxInboundStreams: 2, maxOutboundStreams: 2 })
 
     await node.handle(PREVIEW_PROTOCOL, data => {
         if (!memberAllowed(data.connection.remotePeer.toString())) {
@@ -2577,6 +2577,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     let upnpTask = null
     let upnpRenewTimer = null
     let upnpRenewTask = null
+    let upnpUnmapTask = null
     let upnpPhase = 'idle' // 'idle', 'discovery', 'map', 'done'
     let upnpRunId = 0
     function upnpLog(fields) {
@@ -2596,21 +2597,27 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
     }
     // A router error can give a promise that never settles: max. 1.5 s (the app quit limit is 3 s for all of stop).
-    async function upnpUnmap(state) {
-        try {
-            await withTimeout(upnpClient.unmap(state.opts), 1500)
-            upnpLog({ state: 'unmapped', port: state.port })
-        } catch (err) {
-            console.warn(connText('upnp unmap-failed', { port: state.port, error: err?.message ?? String(err) }))
-        }
+    function upnpUnmap(state) {
+        const task = (async () => {
+            try {
+                await withTimeout(upnpClient.unmap(state.opts), 1500)
+                upnpLog({ state: 'unmapped', port: state.port })
+            } catch (err) {
+                console.warn(connText('upnp unmap-failed', { port: state.port, error: err?.message ?? String(err) }))
+            }
+        })().finally(() => {
+            if (upnpUnmapTask === task) upnpUnmapTask = null
+        })
+        upnpUnmapTask = task
+        return task
     }
     function scheduleUpnpRenewal(state) {
-        if (stopped || !upnpAllowed() || upnpState !== state) return
+        if (stopped || !useUpnp || !upnpAllowed() || upnpState !== state) return
         const client = upnpClient
         // Node timers take a signed 32-bit millisecond delay.
         const interval = Math.min(upnpLeaseSeconds * 500, 0x7fffffff)
         upnpRenewTimer = setTimeout(() => {
-            if (stopped || !upnpAllowed() || upnpState !== state) return
+            if (stopped || !useUpnp || !upnpAllowed() || upnpState !== state) return
             const renew = async () => {
                 await client.map(state.opts)
                 // stop() bounds its wait for a router reply. Undo a renewal that completed after unmap.
@@ -2635,7 +2642,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             if (port === null) throw Object.assign(new Error('no TCP listen port'), { upnpReason: 'router-error' })
             if (!upnpClient) {
                 const { createPortMapper } = await import('./port-mapper.mjs')
-                if (stopped || timedOut || !upnpAllowed()) return
+                if (stopped || timedOut || !useUpnp || upnpRunId !== runId || !upnpAllowed()) return
                 upnpClient = createPortMapper()
             }
             const client = upnpClient
@@ -2647,7 +2654,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 const noGateway = /discover gateway|^timeout$/i.test(err?.message ?? '') || err?.name === 'TimeoutError'
                 throw Object.assign(err, { upnpReason: noGateway ? 'no-gateway' : 'router-error' })
             }
-            if (stopped || timedOut || !upnpAllowed()) return
+            if (stopped || timedOut || !useUpnp || upnpRunId !== runId || !upnpAllowed()) return
             if (isPrivateIp(ip)) {
                 finishPhase()
                 upnpLog({ state: 'none', reason: 'private-ip', error: `external IP ${ip} is private` })
@@ -2658,7 +2665,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             upnpPhase = 'map'
             await client.map(opts)
             const state = { ip, port, local: local ?? 'auto', opts }
-            if (stopped || timedOut || !upnpAllowed()) {
+            if (stopped || timedOut || !useUpnp || upnpRunId !== runId || !upnpAllowed()) {
                 await upnpUnmap(state)
                 return
             }
@@ -2703,6 +2710,29 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         if (upnpPhase === 'done' && !upnpState) upnpPhase = 'idle'
         runUpnp()
         return true
+    }
+    // Turn UPnP off for a running node and remove any active router mapping.
+    async function disableUpnp() {
+        useUpnp = false
+        upnpRunId++
+        clearTimeout(upnpRenewTimer)
+        upnpRenewTimer = null
+        if (upnpPhase !== 'idle') upnpPhase = 'done'
+        const state = upnpState
+        upnpState = null
+        if (state) {
+            if (dialbackAddrs.ip4 === `/ip4/${state.ip}/tcp/${state.port}`) {
+                dialbackAddrs.ip4 = null
+                if (fullNode === 'auto' && selfFull && !dialbackAddrs.ip6 && announce.length === 0) setSelfFull(false)
+            }
+            if (!stopped) {
+                const line = nodeLine()
+                for (const session of sessions.values()) session.send(line)
+            }
+            await upnpUnmap(state)
+            return true
+        }
+        return false
     }
 
     // Read the active room's archive before any session can open. Register invalidation in the same
@@ -2985,6 +3015,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         // True while the UPnP task can still give a mapped address (from the start until the result or the timeout).
         upnpPending: () => useUpnp && upnpAllowed() && upnpPhase !== 'done' && !stopped,
         enableUpnp,
+        disableUpnp,
         dialbackState: () => ({ state: dialbackStatus, reason: dialbackStatus === 'failed' ? dialbackReason : null }),
         roomKey: () => key ? key.toString('base64url') : null,
         publicAddrs,
@@ -3154,6 +3185,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 upnpState = null
                 await upnpUnmap(state)
             }
+            if (upnpUnmapTask) await withTimeout(upnpUnmapTask, 1500).catch(() => {})
             await upnpClient?.close?.()
             await node.stop()
         }

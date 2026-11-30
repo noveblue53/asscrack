@@ -64,7 +64,9 @@ function openDb(file, profileKey) {
     db.pragma("cipher='sqlcipher'");
     db.pragma('legacy=4');
     db.pragma(`key='${profileKey.toString('hex')}'`);
+    db.pragma('busy_timeout=5000');
     db.prepare('SELECT count(*) FROM sqlite_master').get();
+    db.pragma('journal_mode=WAL');
   } catch (err) {
     try { db.close(); } catch { /* ignore */ }
     throw err;
@@ -249,6 +251,18 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
   const tmpFile = path.join(dir, 'archive.key.tmp');
   let db = null;
   let st = { state: 'locked', reason: 'not-opened' };
+  const usageCache = new Map();
+
+  function getRoomUsage(d, roomId) {
+    let u = usageCache.get(roomId);
+    if (!u) {
+      const r = d.prepare(`SELECT count(*) AS n, coalesce(sum(${ROW_BYTES_SQL}), 0) AS b FROM archived_messages
+        WHERE room_id = ?`).get(roomId);
+      u = { rows: r.n, bytes: r.b };
+      usageCache.set(roomId, u);
+    }
+    return u;
+  }
 
   function setState(state, reason) {
     st = { state, reason };
@@ -485,6 +499,7 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
       return setState('locked', 'database-unreadable');
     }
     db = handle;
+    usageCache.clear();
     // safeStorage asked for a new encryption of the key (shouldReEncrypt). Only after the database opened with the key.
     // A failure keeps the old key file, which still opens. The old wrapped value stays as prev: the new value can use
     // a protector key that is not on disk yet.
@@ -602,11 +617,15 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
     },
     removeRoom(roomId) {
       const d = need();
-      d.transaction(() => {
-        d.prepare('DELETE FROM messages WHERE room_id = ?').run(roomId);
-        d.prepare('DELETE FROM room_notes WHERE room_id = ?').run(roomId);
-        d.prepare('DELETE FROM rooms WHERE room_id = ?').run(roomId);
-      })();
+      try {
+        d.transaction(() => {
+          d.prepare('DELETE FROM messages WHERE room_id = ?').run(roomId);
+          d.prepare('DELETE FROM room_notes WHERE room_id = ?').run(roomId);
+          d.prepare('DELETE FROM rooms WHERE room_id = ?').run(roomId);
+        })();
+      } finally {
+        usageCache.delete(roomId);
+      }
     },
     // G7a: the friends, the block list and the friend settings.
     isFriendRoom(roomId) {
@@ -685,14 +704,19 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
     // the outbox row. Returns the line, or null when no row waits (a repeated ack).
     deliverOutbox(roomId, id, from) {
       const d = need();
-      return d.transaction(() => {
-        const r = d.prepare('SELECT msg_id, body, time FROM friend_outbox WHERE room_id=? AND msg_id=?').get(roomId, String(id));
-        if (!r) return null;
-        const line = { id: r.msg_id, from, text: r.body, time: r.time, own: true };
-        this.addMessage(roomId, { ...line, source: 'send', peerId: null });
-        d.prepare('DELETE FROM friend_outbox WHERE room_id=? AND msg_id=?').run(roomId, r.msg_id);
-        return line;
-      })();
+      try {
+        return d.transaction(() => {
+          const r = d.prepare('SELECT msg_id, body, time FROM friend_outbox WHERE room_id=? AND msg_id=?').get(roomId, String(id));
+          if (!r) return null;
+          const line = { id: r.msg_id, from, text: r.body, time: r.time, own: true };
+          this.addMessage(roomId, { ...line, source: 'send', peerId: null });
+          d.prepare('DELETE FROM friend_outbox WHERE room_id=? AND msg_id=?').run(roomId, r.msg_id);
+          return line;
+        }).immediate();
+      } catch (err) {
+        usageCache.delete(roomId);
+        throw err;
+      }
     },
     // G7b: a received line that was sent while this device was away, and its batch.
     addAwayMark(roomId, id, batch) {
@@ -822,41 +846,49 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         err.code = 'row-too-large';
         throw err;
       }
-      return d.transaction(() => {
-        // Legacy readers can reopen General without treating named messages as General posts.
-        if (d.prepare('SELECT 1 FROM public_messages WHERE room_id=? AND msg_id=?').get(roomId,String(id))) return false;
-        const values = [roomId, String(id), from, body, time, own ? 1 : 0, source, peerId];
-        if (channelId !== null) {
-          if (!validChannelId(channelId)) throw new Error('Invalid channel');
-          d.prepare('INSERT INTO channel_messages(room_id,msg_id,sender,body,time,own,source,peer_id,channel_id) VALUES(?,?,?,?,?,?,?,?,?)')
-            .run(...values, channelId);
-        } else {
-          d.prepare('INSERT INTO messages(room_id,msg_id,sender,body,time,own,source,peer_id) VALUES(?,?,?,?,?,?,?,?)').run(...values);
-        }
-        if (descriptor) {
-          d.prepare('INSERT INTO message_attachments(room_id,msg_id,descriptor) VALUES(?,?,?)')
-            .run(roomId, String(id), descriptor);
-        }
-        // Prune the oldest rows by (time, msg_id) until the room is in the limits.
-        const usage = d.prepare(`SELECT count(*) AS n, coalesce(sum(${ROW_BYTES_SQL}), 0) AS b FROM archived_messages
-          WHERE room_id = ?`).get(roomId);
-        let rows = usage.n;
-        let bytes = usage.b;
-        if (rows > lim.maxRows || bytes > lim.maxBytes) {
-          const del = d.prepare('DELETE FROM public_messages WHERE room_id = ? AND msg_id = ?');
-          const it = d.prepare(`SELECT msg_id, ${ROW_BYTES_SQL} AS sz FROM archived_messages WHERE room_id = ?
-            ORDER BY time ASC, msg_id ASC`).iterate(roomId);
-          const victims = [];
-          for (const r of it) {
-            if (rows <= lim.maxRows && bytes <= lim.maxBytes) break;
-            victims.push(r.msg_id);
-            rows -= 1;
-            bytes -= r.sz;
+      let nextUsage = null;
+      try {
+        const added = d.transaction(() => {
+          // Legacy readers can reopen General without treating named messages as General posts.
+          if (d.prepare('SELECT 1 FROM public_messages WHERE room_id=? AND msg_id=?').get(roomId, String(id))) return false;
+          const u = getRoomUsage(d, roomId);
+          const values = [roomId, String(id), from, body, time, own ? 1 : 0, source, peerId];
+          if (channelId !== null) {
+            if (!validChannelId(channelId)) throw new Error('Invalid channel');
+            d.prepare('INSERT INTO channel_messages(room_id,msg_id,sender,body,time,own,source,peer_id,channel_id) VALUES(?,?,?,?,?,?,?,?,?)')
+              .run(...values, channelId);
+          } else {
+            d.prepare('INSERT INTO messages(room_id,msg_id,sender,body,time,own,source,peer_id) VALUES(?,?,?,?,?,?,?,?)').run(...values);
           }
-          for (const m of victims) del.run(roomId, m);
-        }
-        return true;
-      })();
+          if (descriptor) {
+            d.prepare('INSERT INTO message_attachments(room_id,msg_id,descriptor) VALUES(?,?,?)')
+              .run(roomId, String(id), descriptor);
+          }
+          // Prune the oldest rows by (time, msg_id) until the room is in the limits.
+          let rows = u.rows + 1;
+          let bytes = u.bytes + size;
+          if (rows > lim.maxRows || bytes > lim.maxBytes) {
+            const del = d.prepare('DELETE FROM public_messages WHERE room_id = ? AND msg_id = ?');
+            const it = d.prepare(`SELECT msg_id, ${ROW_BYTES_SQL} AS sz FROM archived_messages WHERE room_id = ?
+              ORDER BY time ASC, msg_id ASC`).iterate(roomId);
+            const victims = [];
+            for (const r of it) {
+              if (rows <= lim.maxRows && bytes <= lim.maxBytes) break;
+              victims.push(r.msg_id);
+              rows -= 1;
+              bytes -= r.sz;
+            }
+            for (const m of victims) del.run(roomId, m);
+          }
+          nextUsage = { rows, bytes };
+          return true;
+        }).immediate();
+        if (added && nextUsage) usageCache.set(roomId, nextUsage);
+        return added;
+      } catch (err) {
+        usageCache.delete(roomId);
+        throw err;
+      }
     },
     replayMessages(roomId) {
       // Only the public live/send rows in the v2 archive can go on the wire. Read newest first so an
@@ -894,12 +926,19 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
     },
     clearMessages(roomId) {
       const d = need();
-      return d.transaction(() => {
-        const ids = d.prepare('SELECT msg_id FROM public_messages WHERE room_id = ?').all(roomId).map((r) => r.msg_id);
-        d.prepare('DELETE FROM public_messages WHERE room_id = ?').run(roomId);
-        d.prepare('DELETE FROM room_notes WHERE room_id = ?').run(roomId);
+      try {
+        const ids = d.transaction(() => {
+          const rows = d.prepare('SELECT msg_id FROM public_messages WHERE room_id = ?').all(roomId).map((r) => r.msg_id);
+          d.prepare('DELETE FROM public_messages WHERE room_id = ?').run(roomId);
+          d.prepare('DELETE FROM room_notes WHERE room_id = ?').run(roomId);
+          return rows;
+        })();
+        usageCache.set(roomId, { rows: 0, bytes: 0 });
         return ids;
-      })();
+      } catch (err) {
+        usageCache.delete(roomId);
+        throw err;
+      }
     },
     // A presence line of this PC. replaces: the ID of an older line that this line takes the place of (a leave and a
     // rejoin in 60 s). Returns false for a line that is not valid or that is already saved.
@@ -929,13 +968,12 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         .map(r => ({ id: r.note_id, kind: r.kind, text: r.body, time: r.time }));
     },
     roomUsage(roomId) {
-      const r = need().prepare(`SELECT count(*) AS n, coalesce(sum(${ROW_BYTES_SQL}), 0) AS b FROM archived_messages
-        WHERE room_id = ?`).get(roomId);
-      return { rows: r.n, bytes: r.b };
+      return { ...getRoomUsage(need(), roomId) };
     },
     close() {
       stopConfirm();
       pendingWrapped = null;
+      usageCache.clear();
       if (db) { try { db.close(); } catch { /* ignore */ } }
       db = null;
       if (st.state === 'open') setState('locked', 'closed');

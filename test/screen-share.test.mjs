@@ -2,6 +2,7 @@
 // All results of this file are 127.0.0.1 results on one computer, not LAN results.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { tcp } from '@libp2p/tcp'
 import { yamux } from '@chainsafe/libp2p-yamux'
@@ -12,7 +13,7 @@ import { createStreamCompatibleLibp2p } from '../src/network/libp2p-streams.mjs'
 import { createAsscrackNode } from '../src/network/node.mjs'
 import { newRoomKey, readInvite } from '../src/network/invite.mjs'
 import { createDeviceIdentity, createRoomMembership, restoreRoomMembership } from '../src/network/room-membership.mjs'
-import { SCREEN_PROTOCOL, SCREEN_END, readRecords, record } from '../src/network/screen-share.mjs'
+import { createScreenShare, SCREEN_PROTOCOL, SCREEN_END, readRecords, record } from '../src/network/screen-share.mjs'
 import { SCREEN_TYPE } from '../src/network/screen-rate.mjs'
 
 const LOCAL = ['/ip4/127.0.0.1/tcp/0']
@@ -552,6 +553,46 @@ test('L11: 2000 screen lines of one peer give at most 30 screen-state events', {
     M.sendTo(P.peerId, { type: 'presence', v: 1, state: 'away', note: 'end of the screen lines' })
     await waitFor(() => P.peerPresence()[M.peerId]?.note === 'end of the screen lines', 15000, 'P read all lines')
     assert.ok(events <= 30, `screen-state events: ${events}`)
+})
+
+test('ended viewer disconnect log stays bounded to 50 entries', { timeout: 10000 }, async t => {
+    const s = createScreenShare({
+        libp2p: null,
+        selfId: 'self',
+        events: new EventEmitter(),
+        allowed: () => true,
+        connectionFor: () => null,
+        sendLine: () => {},
+        broadcast: () => {},
+        openPeers: () => ['peer-0'],
+        options: { maxViewers: 120, opensPerPeer: 200, opensPerRoom: 200, fanout: false, watchRecordMs: 5000 }
+    })
+    t.after(() => s.stop())
+    const { shareId } = s.api.startScreenShare({ preset: 'standard' })
+    const watchBytes = record(SCREEN_TYPE.WATCH, Buffer.from(JSON.stringify({ v: 1, shareId })))
+    for (let i = 0; i < 120; i++) {
+        let closeResolve
+        const closed = new Promise(resolve => { closeResolve = resolve })
+        const stream = {
+            send: () => {},
+            onDrain: async () => {},
+            close: async () => { closeResolve() },
+            abort: () => { closeResolve() },
+            source: (async function * () {
+                yield watchBytes
+                await closed
+            })()
+        }
+        s.handleStream({ stream, connection: { remotePeer: { toString: () => `peer-${i}` } } })
+    }
+    await waitFor(() => s.api.screenState().own.viewers.length === 120, 5000, '120 viewers registered')
+    assert.equal(s.api.stopScreenShare('stopped'), true)
+    assert.equal(typeof s.testEndedCount, 'function', 'testEndedCount helper is exposed')
+    assert.equal(s.testEndedCount(), 50)
+    const stats = s.api.screenStats()
+    assert.equal(stats.ended.length, 50)
+    assert.equal(stats.ended[0].peerId, 'peer-70')
+    assert.equal(stats.ended[49].peerId, 'peer-119')
 })
 
 })

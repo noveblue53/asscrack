@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Network stream caps, UPnP cleanup, and archive performance** (`src/network/node.mjs`, `src/network/voice-relay.mjs`, `src/network/screen-share.mjs`, `src/network/receiver.mjs`, `src/application/friend-links.mjs`, `src/application/room-archive.mjs`, `test/voice-relay.test.mjs`, `test/screen-share.test.mjs`, `test/terminal-text.test.mjs`, `test/room-rate-limit.test.mjs`, `test/friend-links.test.mjs`, `test/room-archive.test.mjs`):
+  - Set `maxInboundStreams: 2` and `maxOutboundStreams: 2` on `VOICE_PROTOCOL`, `VOICE_DIRECT_PROTOCOL`, `MUSIC_PROTOCOL`, `MUSIC_DIRECT_PROTOCOL`, and `MUSIC_FANOUT_PROTOCOL` in `node.mjs`, and changed `directIn` in `voice-relay.mjs` from a `Set` to a `Map` keyed by `peerId` so replacement streams abort prior inbound streams.
+  - Bounded `ended` in `screen-share.mjs` to `MAX_ENDED` (`50`) entries and exposed `testEndedCount()`.
+  - Sanitized peer bytes in `receiver.mjs` with `terminalText()`, added `.catch()` handling in `handleChatStream()`, guarded CLI startup with `isEntry`, and added unit tests for `room-rate-limit.mjs`.
+  - Added `disableUpnp()` in `node.mjs` and called it from `friend-links.mjs` `setUpnp(false)` so active friend UPnP mappings unmap immediately instead of waiting for quit.
+  - Enabled `busy_timeout=5000` and `journal_mode=WAL` in `room-archive.mjs` `openDb()`, switched `addMessage`/`deliverOutbox` to `.immediate()` write transactions, and added per-room incremental `usageCache` accounting to avoid full-room aggregate scans on every insert.
+  - Verified (`127.0.0.1`): `node --test test/voice-relay.test.mjs test/screen-share.test.mjs test/friend-links.test.mjs test/room-archive.test.mjs test/room-rate-limit.test.mjs test/terminal-text.test.mjs` (`82` pass, `0` fail); `npm test` with `TEMP`/`TMP` on `C:` (`1473` tests: `1432` pass, `18` skipped, `23` fail — `8` pre-existing `createClock()` expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs`, `14` parallel-load timing failures across `diag-screen`, `file-swarm-transfer`, `friend-links`, `friend-refresh`, `friend-requests`, `music-fanout-streams`, `room-membership`, and `transfer-resume-restart` that passed on clean rerun, and `1` `500` ms `upnpTimeout` failure in `test/upnp.test.mjs` `HTTP 500 on AddPortMapping` that passed `25`/`25` in an earlier run and timed out `24`/`25` on rerun); `this PC`: `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.

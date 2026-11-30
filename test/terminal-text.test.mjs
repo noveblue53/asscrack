@@ -51,3 +51,32 @@ test('the terminal demo prints a peer name and message with no escape character'
         b?.child.kill()
     }
 })
+
+test('receiver stream handler sanitizes ANSI escapes and catches stream errors', { timeout: 5000 }, async () => {
+    const { handleChatStream } = await import('../src/network/receiver.mjs')
+    const logged = []
+    const warned = []
+    const log = (...args) => logged.push(args.join(' '))
+    const warn = (...args) => warned.push(args.join(' '))
+
+    const stream = {
+        async *[Symbol.asyncIterator]() {
+            yield Buffer.from('hi \x1b[31mred\x07\x9b')
+        }
+    }
+    await handleChatStream(stream, log, warn)
+    assert.equal(logged.length, 1)
+    assert.ok(!logged[0].includes('\x1b'), 'no ESC in receiver log')
+    assert.ok(!logged[0].includes('\x9b'), 'no C1 CSI in receiver log')
+    assert.match(logged[0], /hi \?\[31mred\?\?/)
+
+    const throwingStream = {
+        async *[Symbol.asyncIterator]() {
+            throw new Error('boom \x1b[31m')
+        }
+    }
+    await handleChatStream(throwingStream, log, warn)
+    assert.equal(warned.length, 1)
+    assert.ok(!warned[0].includes('\x1b'), 'no ESC in receiver warning')
+    assert.match(warned[0], /boom \?\[31m/)
+})

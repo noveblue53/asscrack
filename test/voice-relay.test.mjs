@@ -5,7 +5,10 @@ import { createStreamCompatibleLibp2p } from '../src/network/libp2p-streams.mjs'
 import { tcp } from '@libp2p/tcp'
 import { yamux } from '@chainsafe/libp2p-yamux'
 import { noise } from '@chainsafe/libp2p-noise'
-import { createVoiceRelay, VOICE_PROTOCOL, MAX_BODY, encodeFrame } from '../src/network/voice-relay.mjs'
+import { createVoiceRelay, VOICE_PROTOCOL, VOICE_DIRECT_PROTOCOL, MAX_BODY, encodeFrame } from '../src/network/voice-relay.mjs'
+import { MUSIC_PROTOCOL, MUSIC_DIRECT_PROTOCOL } from '../src/network/music.mjs'
+import { MUSIC_FANOUT_PROTOCOL } from '../src/network/music-tree.mjs'
+import { createAsscrackNode } from '../src/network/node.mjs'
 
 // All results of this file are 127.0.0.1 results, not LAN results.
 
@@ -181,5 +184,86 @@ test('M1: a member drops a frame of the host whose origin is not a voice peer (1
     } finally {
         relay.stop()
         await Promise.allSettled([a.stop(), h.stop()])
+    }
+})
+
+test('handleDirect replaces an existing inbound direct stream from the same peer (127.0.0.1)', { timeout: 10000 }, async () => {
+    const got = []
+    const relay = createVoiceRelay({
+        libp2p: null,
+        selfId: 'self',
+        hostId: () => 'host',
+        voicePeers: () => ['self', 'host', 'peerA'],
+        connectionFor: () => null,
+        onFrame: f => got.push(f)
+    })
+    function fakeStream() {
+        const items = []
+        let wake = null
+        let closed = false
+        const s = {
+            aborted: false,
+            abort() {
+                s.aborted = true
+                closed = true
+                if (wake) { wake(); wake = null }
+            },
+            push(buf) {
+                items.push(buf)
+                if (wake) { wake(); wake = null }
+            },
+            source: {
+                async *[Symbol.asyncIterator]() {
+                    while (true) {
+                        if (items.length > 0) {
+                            yield items.shift()
+                            continue
+                        }
+                        if (closed) return
+                        await new Promise(resolve => { wake = resolve })
+                    }
+                }
+            }
+        }
+        return s
+    }
+    const connection = { remotePeer: { toString: () => 'peerA' } }
+    const s1 = fakeStream()
+    const s2 = fakeStream()
+    try {
+        relay.handleDirect({ stream: s1, connection })
+        assert.equal(relay.stats().directIn, 1)
+        relay.handleDirect({ stream: s2, connection })
+        assert.equal(s1.aborted, true, 'old direct stream is aborted on replacement')
+        assert.equal(relay.stats().directIn, 1, 'directIn tracks one stream per peer')
+        s2.push(encodeFrame({ origin: 'peerA', seq: 1, data: new Uint8Array(20) }))
+        await waitUntil(() => got.length === 1, 2000)
+        assert.equal(got[0].origin, 'peerA')
+        assert.equal(got[0].seq, 1)
+        await delay(50)
+        assert.equal(relay.stats().directIn, 1, 'finished s1 does not delete s2 from directIn')
+    } finally {
+        relay.stop()
+    }
+    assert.equal(s2.aborted, true, 'stop aborts remaining direct stream')
+    assert.equal(relay.stats().directIn, 0)
+})
+
+test('node registers explicit inbound and outbound stream caps on voice and music protocols (127.0.0.1)', { timeout: 15000 }, async () => {
+    const node = await createAsscrackNode({
+        room: 'voice-caps-test',
+        listen: ['/ip4/127.0.0.1/tcp/0'],
+        discovery: false,
+        fullNode: false
+    })
+    try {
+        for (const proto of [VOICE_PROTOCOL, VOICE_DIRECT_PROTOCOL, MUSIC_PROTOCOL, MUSIC_DIRECT_PROTOCOL, MUSIC_FANOUT_PROTOCOL]) {
+            const opts = node.libp2p.components.registrar.getHandler(proto).options
+            assert.equal(opts.runOnLimitedConnection, true, `${proto} runOnLimitedConnection`)
+            assert.equal(opts.maxInboundStreams, 2, `${proto} maxInboundStreams`)
+            assert.equal(opts.maxOutboundStreams, 2, `${proto} maxOutboundStreams`)
+        }
+    } finally {
+        await node.stop()
     }
 })
