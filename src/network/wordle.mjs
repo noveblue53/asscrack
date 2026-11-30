@@ -47,9 +47,18 @@ export function previousDay(day) {
     return ms === null ? null : utcDay(ms - DAY_MS);
 }
 
+export function nextDay(day) {
+    const ms = parseDayMs(day);
+    return ms === null ? null : utcDay(ms + DAY_MS);
+}
+
 export function dayIndex(day) {
     const ms = parseDayMs(day);
     return ms === null ? 0 : Math.floor((ms - EPOCH_MS) / DAY_MS);
+}
+
+export function puzzleNumber(day) {
+    return dayIndex(day) + 1;
 }
 
 // Deterministic cycle shuffle over WORDLE_ANSWERS: no repeats within a full cycle, identical across all peers.
@@ -175,6 +184,12 @@ export function createWordle({
         won: Number.isInteger(loaded?.streak?.won) ? loaded.streak.won : 0
     };
 
+    const groupStreak = {
+        current: Number.isInteger(loaded?.groupStreak?.current) ? loaded.groupStreak.current : 0,
+        best: Number.isInteger(loaded?.groupStreak?.best) ? loaded.groupStreak.best : 0,
+        lastDay: typeof loaded?.groupStreak?.lastDay === 'string' ? loaded.groupStreak.lastDay : null
+    };
+
     // day -> Map(playerId -> { playerId, name, status, guesses, rows, streak, best, updatedAt })
     const board = new Map();
     if (loaded?.board && typeof loaded.board === 'object') {
@@ -205,6 +220,29 @@ export function createWordle({
         return 0;
     }
 
+    function effectiveGroupStreak(today) {
+        const prev = previousDay(today);
+        if (groupStreak.lastDay === today || groupStreak.lastDay === prev) return groupStreak.current;
+        return 0;
+    }
+
+    function recordGroupWin(day) {
+        const dayMs = parseDayMs(day);
+        if (dayMs === null) return;
+        const lastMs = groupStreak.lastDay ? parseDayMs(groupStreak.lastDay) : null;
+        if (lastMs === null) {
+            groupStreak.current = 1;
+            groupStreak.lastDay = day;
+        } else if (day === nextDay(groupStreak.lastDay)) {
+            groupStreak.current += 1;
+            groupStreak.lastDay = day;
+        } else if (dayMs > lastMs) {
+            groupStreak.current = 1;
+            groupStreak.lastDay = day;
+        }
+        if (groupStreak.current > groupStreak.best) groupStreak.best = groupStreak.current;
+    }
+
     function ensureToday() {
         const today = utcDay(now());
         pruneDays(today);
@@ -223,6 +261,7 @@ export function createWordle({
         store.save(roomTag, {
             own: own ? { ...own, guesses: [...own.guesses] } : null,
             streak: { ...streak },
+            groupStreak: { ...groupStreak },
             board: boardObj
         });
     }
@@ -266,19 +305,26 @@ export function createWordle({
             if (a.streak !== b.streak) return b.streak - a.streak;
             return a.updatedAt - b.updatedAt;
         });
+        const bestGuesses = list.find(e => e.status === 'won')?.guesses ?? null;
+        for (const entry of list) {
+            entry.winner = bestGuesses !== null && entry.status === 'won' && entry.guesses === bestGuesses;
+        }
         return list;
     }
 
     function view() {
         const today = ensureToday();
+        const prev = previousDay(today);
         const answer = dailyWord(roomTag, today);
         const evaluated = own.guesses.map(word => ({ word, marks: evaluateGuess(word, answer) }));
         const finished = own.status !== 'playing';
         const rows = evaluated.map(g => g.marks);
         const currentStreak = effectiveStreak(today);
         const entry = board.get(today)?.get(selfPlayerId);
+        const yesterdayBoard = prev ? scoreboardFor(prev) : [];
         return {
             day: today,
+            puzzleNumber: puzzleNumber(today),
             selfPlayerId,
             status: own.status,
             guesses: evaluated,
@@ -297,7 +343,16 @@ export function createWordle({
                 played: streak.played,
                 won: streak.won
             },
-            scoreboard: scoreboardFor(today)
+            groupStreak: {
+                current: effectiveGroupStreak(today),
+                best: groupStreak.best
+            },
+            scoreboard: scoreboardFor(today),
+            yesterday: yesterdayBoard.length ? {
+                day: prev,
+                puzzleNumber: puzzleNumber(prev),
+                scoreboard: yesterdayBoard
+            } : null
         };
     }
 
@@ -323,6 +378,7 @@ export function createWordle({
                 streak.current = streak.lastWonDay === prev ? streak.current + 1 : 1;
                 streak.lastWonDay = today;
                 if (streak.current > streak.best) streak.best = streak.current;
+                recordGroupWin(today);
             } else {
                 streak.current = 0;
             }
@@ -390,8 +446,9 @@ export function createWordle({
             best: parsed.best,
             updatedAt: now()
         });
+        if (parsed.status === 'won') recordGroupWin(parsed.day);
         persist();
-        if (parsed.day === today) emit();
+        if (parsed.day === today || parsed.day === previousDay(today)) emit();
     }
 
     function opened(peerId) {

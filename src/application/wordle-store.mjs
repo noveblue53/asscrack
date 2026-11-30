@@ -30,6 +30,15 @@ function validStreak(streak) {
     return { current, best, lastWonDay, played, won };
 }
 
+function validGroupStreak(gs) {
+    if (!gs || typeof gs !== 'object') return { current: 0, best: 0, lastDay: null };
+    const int = v => Number.isInteger(v) && v >= 0 && v <= 10000 ? v : 0;
+    const current = int(gs.current);
+    const best = Math.max(current, int(gs.best));
+    const lastDay = typeof gs.lastDay === 'string' && parseDayMs(gs.lastDay) !== null ? gs.lastDay : null;
+    return { current, best, lastDay };
+}
+
 function validBoard(board) {
     const out = {};
     if (!board || typeof board !== 'object') return out;
@@ -65,6 +74,7 @@ export function wordleStore(file) {
             rooms.set(tag, {
                 own: validOwn(data.own),
                 streak: validStreak(data.streak),
+                groupStreak: validGroupStreak(data.groupStreak),
                 board: validBoard(data.board)
             });
         }
@@ -84,6 +94,7 @@ export function wordleStore(file) {
             return {
                 own: data.own ? { ...data.own, guesses: [...data.own.guesses] } : null,
                 streak: { ...data.streak },
+                groupStreak: { ...data.groupStreak },
                 board: structuredClone(data.board)
             };
         },
@@ -94,6 +105,7 @@ export function wordleStore(file) {
             rooms.set(tag, {
                 own: validOwn(state.own),
                 streak: validStreak(state.streak),
+                groupStreak: validGroupStreak(state.groupStreak),
                 board: validBoard(state.board)
             });
             write();
