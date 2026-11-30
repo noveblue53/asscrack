@@ -304,6 +304,19 @@ contextBridge.exposeInMainWorld('asscrack', {
     getTopic: () => ipcRenderer.invoke('asscrack:topic'),
     setTopic: text => ipcRenderer.invoke('asscrack:set-topic', text),
     onTopic: listen('asscrack:topic'),
+    getPins: () => ipcRenderer.invoke('asscrack:pins'),
+    pinMessage: entry => ipcRenderer.invoke('asscrack:pin-message', {
+        id: String(entry?.id ?? ''),
+        channelId: String(entry?.channelId ?? 'general'),
+        from: String(entry?.from ?? ''),
+        text: String(entry?.text ?? ''),
+        time: Number(entry?.time) || 0
+    }),
+    unpinMessage: (id, channelId = 'general') => ipcRenderer.invoke('asscrack:unpin-message', {
+        id: String(id ?? ''),
+        channelId: String(channelId ?? 'general')
+    }),
+    onPins: listen('asscrack:pins'),
     onPeerName: listen('asscrack:peer-name'),
     onTopology: listen('asscrack:topology'),
     getTopology: () => ipcRenderer.invoke('asscrack:topology'),

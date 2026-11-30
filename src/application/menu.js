@@ -38,6 +38,8 @@
         'save-image': 'Save image as…',
         'open-original': 'Open original',
         quote: 'Quote',
+        'pin-message': 'Pin message',
+        'unpin-message': 'Unpin message',
         availability: 'Edit availability…',
         'message-details': 'Message details…',
         accept: 'Accept',
@@ -94,9 +96,9 @@
                 // localOnly: the line has "Only on this computer" (gap B3).
                 if (target === 'viewer') return imageActions(info);
                 if (target === 'image' && info.image) {
-                    return [...imageActions(info), 'view-image', ...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.link ? ['open-link'] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
+                    return [...imageActions(info), 'view-image', ...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
                 }
-                return [...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.link ? ['open-link'] : []), ...(info.image ? ['view-image', ...imageActions(info)] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
+                return [...(info.quotable ? ['quote', 'copy-message'] : ['copy-message']), ...(info.pinnable ? [info.pinned ? 'unpin-message' : 'pin-message'] : []), ...(info.link ? ['open-link'] : []), ...(info.image ? ['view-image', ...imageActions(info)] : []), ...(info.inspect ? ['inspect-peer'] : []), ...(info.details ? ['message-details'] : []), ...(info.localOnly ? ['resend'] : [])];
             case 'friend':
                 return ['friend-open', ...(info.join ? ['friend-join'] : []), ...(info.invite ? ['friend-invite'] : []), 'friend-rename', 'friend-remove', 'friend-block'];
             case 'offer':

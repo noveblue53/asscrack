@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Per-channel pinned messages** (`src/network/pins.mjs`, `src/network/node.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/pins-ui.js`, `src/application/menu.js`, `src/application/renderer.js`, `src/application/channels-ui.js`, `src/application/styles.css`, `test/pins.test.mjs`):
+  - Added host-synced per-channel pinned messages capped at 25 per channel (`MAX_PINS_PER_CHANNEL`), requiring owner or admin role in protected rooms and allowing any member in unprotected rooms.
+  - Added a collapsible `#pins-bar` strip above `#transcript-body` that displays channel pins, unpin buttons for authorized users, and scrolls to the pinned message when clicked, plus context menu pin/unpin actions.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/pins.test.mjs test/preload-bridge.test.mjs` (`23` pass, `0` fail).
+
 - **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs test/voice-gate.test.mjs test/preload-bridge.test.mjs` (`36` pass, `0` fail).

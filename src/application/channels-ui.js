@@ -76,6 +76,7 @@
         window.reading.enterChannel(next.reading);
         window.savedRoomsUi?.channelOpened?.(id);
         window.typingUi?.channelChanged?.();
+        window.roomPins?.channelChanged?.();
         window.chatHighlights?.updateCount?.();
         window.roomAttention?.viewChanged?.();
         refresh();

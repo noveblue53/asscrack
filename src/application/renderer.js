@@ -2007,7 +2007,7 @@ function rowInfo(row) {
             diag: window.diagnosticsUi?.canAsk(buddyId(row)) === true };
     }
     if (row.parentElement === messageList && !row.classList.contains('file-card')) {
-        return { kind: 'message', details: Boolean(row.querySelector('.text')), inspect: Boolean(window.peerInspector && peerItems.has(row.dataset.peerId)), quotable: selfLine !== null && row.querySelector('.text') !== null, localOnly: row.classList.contains('local-only'), link: Boolean(window.chatLinks?.firstLink(row)), ...imageInfo(row) };
+        return { kind: 'message', details: Boolean(row.querySelector('.text')), inspect: Boolean(window.peerInspector && peerItems.has(row.dataset.peerId)), quotable: selfLine !== null && row.querySelector('.text') !== null, pinnable: Boolean(row.dataset.id && window.roomPins?.canPin?.()), pinned: Boolean(row.dataset.id && window.roomPins?.isPinned?.(row.dataset.id)), localOnly: row.classList.contains('local-only'), link: Boolean(window.chatLinks?.firstLink(row)), ...imageInfo(row) };
     }
     // G6: a voice channel row (voice-channels-ui.js).
     if (row.parentElement?.id === 'voice-channel-list') return window.voiceChannels?.rowInfo(row) ?? null;
@@ -2053,6 +2053,8 @@ function runRowAction(action, row) {
         case 'save-image': return saveChatImage(row);
         case 'open-original': return openChatOriginal(row);
         case 'quote': return quoteMessage(row);
+        case 'pin-message': return window.roomPins?.pinRow(row) ?? false;
+        case 'unpin-message': return window.roomPins?.unpinRow(row) ?? false;
         case 'resend': return resendMessage(row);
         case 'accept': return acceptTransfer(transferKey(row));
         case 'retry': return retryTransfer(transferKey(row));
