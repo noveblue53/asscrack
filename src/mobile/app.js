@@ -292,12 +292,21 @@ function renderMessages() {
     messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
-function applySnapshot(snap) {
+function applySnapshot(snap, { resetRoom = false } = {}) {
     if (!snap) return;
+    const prevRoomId = state.activeRoom?.roomId ?? null;
+    const nextRoomId = snap.activeRoom?.roomId ?? null;
+    const roomChanged = resetRoom || prevRoomId !== nextRoomId;
     state.savedRooms = snap.savedRooms ?? [];
     state.activeRoom = snap.activeRoom ?? null;
     state.channels = snap.channels ?? [{ id: 'general', name: 'general' }];
-    state.activeChannelId = snap.activeChannelId || 'general';
+    if (roomChanged) {
+        state.whispers = [];
+        state.whisperTarget = null;
+        state.activeChannelId = snap.activeChannelId || 'general';
+    } else if (!state.channels.some(c => c.id === state.activeChannelId)) {
+        state.activeChannelId = snap.activeChannelId || 'general';
+    }
     state.messages = snap.messages ?? [];
     state.members = snap.members ?? [];
     state.roomSwitchBlocked = snap.roomSwitchBlocked === true;
@@ -308,6 +317,7 @@ function applySnapshot(snap) {
     renderTopbar();
     renderRoomsAndChannels();
     renderMembers();
+    renderWhisperBar();
     renderMessages();
     renderTyping();
 }
@@ -316,9 +326,9 @@ transport.onEvent('connection', ({ state: cState }) => {
     connDot.className = 'conn-dot ' + (cState === 'connected' ? 'ok' : cState === 'reconnecting' ? 'warn' : '');
 });
 
-transport.onEvent('snapshot', applySnapshot);
-transport.onEvent('room-opened', applySnapshot);
-transport.onEvent('room-left', applySnapshot);
+transport.onEvent('snapshot', snap => applySnapshot(snap));
+transport.onEvent('room-opened', snap => applySnapshot(snap, { resetRoom: true }));
+transport.onEvent('room-left', snap => applySnapshot(snap, { resetRoom: true }));
 
 transport.onEvent('guard-changed', data => {
     state.roomSwitchBlocked = data?.roomSwitchBlocked === true;

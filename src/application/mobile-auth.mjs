@@ -99,6 +99,8 @@ export function createMobileAuth({
     pairingTtlMs = 5 * 60 * 1000,
     maxAttempts = 10,
     windowMs = 60 * 1000,
+    maxDevices = 32,
+    maxRateLimitEntries = 1024,
     now = () => Date.now()
 } = {}) {
     const statePath = path.join(dir, STATE_FILE);
@@ -230,6 +232,15 @@ export function createMobileAuth({
             createdAt: ts,
             lastSeenAt: ts
         };
+        while (state.devices.length >= maxDevices) {
+            let oldestIdx = 0;
+            for (let i = 1; i < state.devices.length; i++) {
+                if ((state.devices[i].lastSeenAt || 0) < (state.devices[oldestIdx].lastSeenAt || 0)) {
+                    oldestIdx = i;
+                }
+            }
+            state.devices.splice(oldestIdx, 1);
+        }
         state.devices.push(device);
         saveState();
 
@@ -282,6 +293,15 @@ export function createMobileAuth({
         const ts = now();
         let entry = rateLimits.get(key);
         if (!entry || entry.resetAt <= ts) {
+            if (!entry && rateLimits.size >= maxRateLimitEntries) {
+                for (const [k, v] of rateLimits.entries()) {
+                    if (v.resetAt <= ts) rateLimits.delete(k);
+                }
+                while (rateLimits.size >= maxRateLimitEntries) {
+                    const oldest = rateLimits.keys().next().value;
+                    rateLimits.delete(oldest);
+                }
+            }
             entry = { count: 0, resetAt: ts + windowMs };
             rateLimits.set(key, entry);
         }

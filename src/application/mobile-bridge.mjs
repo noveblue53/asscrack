@@ -105,12 +105,38 @@ function formatHost(host) {
 }
 
 /**
+ * Reload an Electron window and resolve when load finishes, fails, closes, or times out.
+ */
+export function waitForWindowReload(win, timeoutMs = 10_000) {
+    return new Promise(resolve => {
+        let settled = false;
+        let timer = null;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            win.webContents.off?.('did-finish-load', finish);
+            win.webContents.off?.('did-fail-load', finish);
+            win.off?.('closed', finish);
+            resolve();
+        };
+        timer = setTimeout(finish, timeoutMs);
+        timer.unref?.();
+        win.webContents.once('did-finish-load', finish);
+        win.webContents.once('did-fail-load', finish);
+        win.once('closed', finish);
+        win.webContents.reload();
+    });
+}
+
+/**
  * Create the desktop-hosted HTTPS mobile bridge controller.
  */
 export function createMobileBridge({
     dir,
     staticDir = path.resolve(import.meta.dirname, '..', 'mobile'),
     bindHost = '0.0.0.0',
+    maxSseClients = 32,
     portMapperFactory = () => createPortMapper(),
     selectLanIp = () => selectUpnpLocalIpv4(),
     getState = () => ({}),
@@ -136,6 +162,7 @@ export function createMobileBridge({
     let keepaliveTimer = null;
     let starting = null;
     let stopping = false;
+    let startGen = 0;
 
     function clientIp(req) {
         return req.socket?.remoteAddress || 'unknown';
@@ -147,7 +174,14 @@ export function createMobileBridge({
         return res.write(payload);
     }
 
+    function pruneDeadSseClients() {
+        for (const client of sseClients) {
+            if (client.res.writableEnded || client.res.destroyed) sseClients.delete(client);
+        }
+    }
+
     function broadcast(event, data) {
+        pruneDeadSseClients();
         for (const client of sseClients) {
             sendSse(client.res, event, data);
         }
@@ -217,34 +251,46 @@ export function createMobileBridge({
         };
     }
 
-    async function setupUpnp(port) {
+    async function setupUpnp(port, gen) {
+        const isStale = () => stopping || !server || startGen !== gen;
+        if (isStale()) return;
         upnpStatus = 'mapping';
         notifyChanged();
         let mapper;
         try {
             mapper = portMapperFactory();
-            upnpMapper = mapper;
             const localAddress = selectLanIp() || undefined;
+            if (!isStale()) upnpMapper = mapper;
             await mapper.map({ publicPort: port, localPort: port, localAddress, ttl: 0 });
-            if (stopping || !server) {
+            if (isStale()) {
                 await mapper.unmap({ publicPort: port, localPort: port, localAddress }).catch(() => {});
                 await mapper.close().catch(() => {});
                 return;
             }
             const ext = await mapper.externalIp().catch(() => null);
+            if (isStale()) {
+                await mapper.unmap({ publicPort: port, localPort: port, localAddress }).catch(() => {});
+                await mapper.close().catch(() => {});
+                return;
+            }
             if (typeof ext === 'string' && net.isIP(ext)) {
                 externalIp = ext;
                 const cfg = auth.getConfig();
                 const sans = ['127.0.0.1', '::1', 'localhost', lanIp || '127.0.0.1', externalIp];
                 if (cfg.manualHost) sans.push(cfg.manualHost);
                 const updatedCert = ensureMobileCert(dir, { sans });
-                if (!updatedCert.reused && server && !stopping) {
+                if (!updatedCert.reused && !isStale()) {
                     server.setSecureContext({ cert: updatedCert.certPem, key: updatedCert.keyPem });
                 }
             }
+            if (isStale()) return;
             upnpStatus = 'mapped';
             log('INFO', `Mobile bridge UPnP mapped port ${port}${externalIp ? ` (${externalIp})` : ''}`);
         } catch (err) {
+            if (isStale()) {
+                await mapper?.close().catch(() => {});
+                return;
+            }
             upnpStatus = 'failed';
             log('WARN', `Mobile bridge UPnP mapping failed: ${err?.message ?? err}`);
         }
@@ -343,6 +389,11 @@ export function createMobileBridge({
         }
 
         if (method === 'GET' && pathname === '/api/events') {
+            pruneDeadSseClients();
+            if (sseClients.size >= maxSseClients) {
+                sendJson(res, 503, { error: 'Too many active mobile streams' });
+                return;
+            }
             res.writeHead(200, {
                 ...BASE_HEADERS,
                 'Content-Type': 'text/event-stream; charset=utf-8',
@@ -480,7 +531,13 @@ export function createMobileBridge({
         }
 
         if (method === 'GET' && pathname.startsWith('/api/media/')) {
-            const id = decodeURIComponent(pathname.slice('/api/media/'.length));
+            let id;
+            try {
+                id = decodeURIComponent(pathname.slice('/api/media/'.length));
+            } catch {
+                sendJson(res, 400, { error: 'Invalid media ID' });
+                return;
+            }
             if (!id || id.length > 128 || id.includes('/')) {
                 sendJson(res, 400, { error: 'Invalid media ID' });
                 return;
@@ -537,7 +594,14 @@ export function createMobileBridge({
             const cert = ensureMobileCert(dir, { sans });
 
             const srv = https.createServer({ cert: cert.certPem, key: cert.keyPem }, (req, res) => {
-                void handleRequest(req, res);
+                void handleRequest(req, res).catch(err => {
+                    log('WARN', `Mobile bridge request error: ${err?.message ?? err}`);
+                    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+                        sendJson(res, 500, { error: 'Internal server error' });
+                    } else if (!res.writableEnded && !res.destroyed) {
+                        try { res.end(); } catch { /* ignore */ }
+                    }
+                });
             });
             await new Promise((resolve, reject) => {
                 srv.once('error', reject);
@@ -549,10 +613,9 @@ export function createMobileBridge({
             server = srv;
             listeningPort = srv.address().port;
             keepaliveTimer = setInterval(() => {
+                pruneDeadSseClients();
                 for (const client of sseClients) {
-                    if (!client.res.writableEnded && !client.res.destroyed) {
-                        client.res.write(': keepalive\n\n');
-                    }
+                    client.res.write(': keepalive\n\n');
                 }
             }, KEEPALIVE_MS);
             keepaliveTimer.unref?.();
@@ -561,7 +624,8 @@ export function createMobileBridge({
             notifyChanged();
 
             // Best-effort UPnP port mapping in background
-            void setupUpnp(listeningPort);
+            const gen = ++startGen;
+            void setupUpnp(listeningPort, gen);
             return getBridgeStatus();
         })().finally(() => {
             starting = null;
@@ -571,6 +635,7 @@ export function createMobileBridge({
 
     async function stop() {
         stopping = true;
+        startGen++;
         if (starting) {
             try { await starting; } catch { /* ignore */ }
         }

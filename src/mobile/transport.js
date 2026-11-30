@@ -14,6 +14,7 @@ const SSE_EVENTS = [
     'peer-left',
     'peer-name',
     'presence',
+    'members',
     'host-changed',
     'topic',
     'media-changed',
@@ -123,13 +124,27 @@ export function createBridgeTransport({ baseUrl = '' } = {}) {
         }
 
         es.onerror = () => {
-            if (intentionalClose) return;
+            if (intentionalClose || eventSource !== es) return;
             stopStream();
             emit('connection', { state: 'reconnecting' });
-            const delayMs = Math.min(15000, 1000 * Math.pow(1.6, reconnectAttempt++));
-            reconnectTimer = setTimeout(() => {
-                if (!intentionalClose) openStream();
-            }, delayMs);
+            void getSession().then(
+                () => true,
+                err => {
+                    if (err?.status === 401) {
+                        intentionalClose = true;
+                        stopStream();
+                        emit('revoked', { reason: err.message || 'Authentication required' });
+                        return false;
+                    }
+                    return true;
+                }
+            ).then(shouldReconnect => {
+                if (!shouldReconnect || intentionalClose) return;
+                const delayMs = Math.min(15000, 1000 * Math.pow(1.6, reconnectAttempt++));
+                reconnectTimer = setTimeout(() => {
+                    if (!intentionalClose) openStream();
+                }, delayMs);
+            });
         };
     }
 

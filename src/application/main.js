@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Menu, Notification, nativeImage, protocol, Tray, screen, powerMonitor, clipboard, crashReporter, desktopCapturer, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import { createRoomMedia } from './room-media.mjs';
-import { createMobileBridge } from './mobile-bridge.mjs';
+import { createMobileBridge, waitForWindowReload } from './mobile-bridge.mjs';
 import { createRoomIpc } from './room-ipc.mjs';
 import { createMapTraffic } from './map-traffic.mjs';
 import { createImageDecoder } from './image-decoder.mjs';
@@ -2890,13 +2890,10 @@ function createAppMobileBridge() {
             const wasInRoom = Boolean(node);
             if (wasInRoom) await leaveRoom();
             if (mainWindow && !mainWindow.isDestroyed() && !quitting) {
-                if (wasInRoom) {
-                    await new Promise(resolve => {
-                        mainWindow.webContents.once('did-finish-load', resolve);
-                        mainWindow.webContents.reload();
-                    });
+                if (wasInRoom) await waitForWindowReload(mainWindow);
+                if (mainWindow && !mainWindow.isDestroyed() && !quitting) {
+                    sendToWindow('asscrack:mobile-open-room', roomId);
                 }
-                sendToWindow('asscrack:mobile-open-room', roomId);
             }
             return { ok: true };
         },
