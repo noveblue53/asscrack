@@ -340,3 +340,64 @@ test('the restart script waits, installs silently, and starts the new version wi
         `'-ExecutionPolicy','Bypass','-EncodedCommand','${encodedCommand("Write-Output 'x'")}'`);
     assert.match(restartScript({ waitPids: [], start: { file: 'x.exe', args: [] } }), /Start-Process -FilePath 'x\.exe'$/);
 });
+
+test('receiving a newer peer manifest mid-download aborts the old download and downloads the new version immediately', async t => {
+    const v1 = release('1.0.1-test', { files: { setup: Buffer.from('setup-v1') } });
+    const v2 = release('1.0.2-test', { files: { setup: Buffer.from('setup-v2') } });
+    let releaseV1 = null;
+    let v1Started = null;
+    const v1StartedPromise = new Promise(resolve => { v1Started = resolve; });
+    const routes = {
+        ...serve(v1),
+        [source.file('v1.0.1-test', 'ASSCRACK-1.0.1-test-setup.exe')]: () => new Promise(resolve => {
+            v1Started();
+            releaseV1 = () => resolve(new Response(v1.files.setup, { status: 200 }));
+        }),
+        [source.file('v1.0.2-test', 'ASSCRACK-1.0.2-test-setup.exe')]: v2.files.setup
+    };
+    const s = setup({ routes });
+    t.after(s.done);
+    await s.updater.check();
+    await v1StartedPromise;
+    assert.equal(s.updater.receivePeer({ text: v2.bytes.toString('utf8'), signature: v2.signature }), true);
+    releaseV1();
+    await waitReady(s.updater);
+    const view = s.updater.view();
+    assert.equal(view.update.version, '1.0.2-test');
+    assert.equal(view.update.ready, true);
+    const plan = await s.updater.prepareRestart();
+    assert.equal(plan.version, '1.0.2-test');
+    assert.equal(readFileSync(plan.file, 'utf8'), 'setup-v2');
+});
+
+test('downloadTo uses a unique .part path and async file writes without writeSync', async t => {
+    const rel = release('1.0.1-test', { files: { portable: Buffer.from('portable-part-test') } });
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'asscrack-portable-part-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    let seenParts = [];
+    const routes = {
+        ...serve(rel),
+        [source.file('v1.0.1-test', 'ASSCRACK-1.0.1-test-portable.exe')]: () => {
+            const body = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(rel.files.portable.subarray(0, 5));
+                    setTimeout(() => {
+                        seenParts = readdirSync(folder).filter(n => n.endsWith('.part'));
+                        controller.enqueue(rel.files.portable.subarray(5));
+                        controller.close();
+                    }, 20);
+                }
+            });
+            return new Response(body, { status: 200, headers: { 'content-length': String(rel.files.portable.length) } });
+        }
+    };
+    const s = setup({ kind: 'portable', routes, portableDir: folder });
+    t.after(s.done);
+    await s.updater.check();
+    await waitReady(s.updater);
+    assert.equal(seenParts.length, 1);
+    assert.match(seenParts[0], new RegExp(`^ASSCRACK-1\\.0\\.1-test-portable\\.exe\\.${process.pid}\\.[0-9a-f]{8}\\.part$`));
+    assert.deepEqual(readdirSync(folder), ['ASSCRACK-1.0.1-test-portable.exe']);
+    const updaterSource = readFileSync(new URL('../src/application/updater.mjs', import.meta.url), 'utf8');
+    assert.ok(!/\bwriteSync\b/.test(updaterSource), 'updater.mjs must not use blocking writeSync');
+});

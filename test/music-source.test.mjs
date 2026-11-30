@@ -220,3 +220,64 @@ test('music IPC: a link gives only an ID to the node; files only from the own pi
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test('YouTube source: hung create, getBasicInfo, getPlaylist, and probe fetch time out cleanly', { timeout: 1500 }, async () => {
+    const never = () => new Promise(() => {});
+
+    // 1. Hung Innertube.create
+    const hungCreate = createYouTubeSource({
+        timeoutMs: 40,
+        evaluate: async () => ({}),
+        load: async () => ({
+            Log: { Level: { NONE: 0 }, setLevel: () => {} },
+            Platform: { shim: {} },
+            Innertube: { create: never }
+        })
+    });
+    await assert.rejects(hungCreate.describe({ video: V1 }), err => err.kind === 'unavailable');
+
+    // 2. Innertube.create custom fetch attaches AbortSignal, and hung getBasicInfo / getPlaylist time out
+    const seenSignals = [];
+    const hungInfoLib = {
+        Log: { Level: { NONE: 0 }, setLevel: () => {} },
+        Platform: { shim: {} },
+        Constants: { CLIENTS: { VISIONOS: { USER_AGENT: 'V' } } },
+        Innertube: {
+            async create(options) {
+                await options.fetch('https://example.com/init', {});
+                return {
+                    session: { player: {} },
+                    getBasicInfo: never,
+                    getPlaylist: never
+                };
+            }
+        }
+    };
+    const hungCalls = createYouTubeSource({
+        timeoutMs: 40,
+        evaluate: async () => ({}),
+        load: async () => hungInfoLib,
+        fetch: async (_url, init) => {
+            seenSignals.push(init?.signal instanceof AbortSignal);
+            return new Response('', { status: 200 });
+        }
+    });
+    await assert.rejects(hungCalls.describe({ video: V1 }), err => err.kind === 'unavailable');
+    assert.deepEqual(seenSignals, [true], 'Innertube fetch wrapper must attach an AbortSignal');
+    await assert.rejects(hungCalls.describe({ list: 'PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG' }), err => err.kind === 'unavailable');
+    await assert.rejects(hungCalls.stream(V1), err => err.kind === 'unavailable');
+
+    // 3. Hung probe fetch receives AbortSignal and times out
+    const probeSignals = [];
+    const probeHung = createYouTubeSource({
+        timeoutMs: 40,
+        evaluate: async () => ({}),
+        load: async () => fakeLibrary().lib,
+        fetch: (_url, init) => new Promise((_resolve, reject) => {
+            probeSignals.push(init?.signal instanceof AbortSignal);
+            init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')));
+        })
+    });
+    await assert.rejects(probeHung.stream(V1), err => err.kind === 'unavailable');
+    assert.ok(probeSignals.length > 0 && probeSignals.every(Boolean), 'probe fetch must receive an AbortSignal');
+});

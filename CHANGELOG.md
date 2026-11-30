@@ -9,6 +9,14 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Desktop IPC and helper safety fixes** (`src/application/screen-audio-capture.mjs`, `src/application/image-decoder.mjs`, `src/application/image-decoder.js`, `src/application/music-eval.mjs`, `src/application/main.js`, `src/application/music-source.mjs`, `src/application/updater.mjs`, `test/screen-audio-capture.test.mjs`, `test/image-decoder.test.mjs`, `test/music-eval.test.mjs`, `test/music-source.test.mjs`, `test/updater.test.mjs`, `test/room-ipc.test.mjs`):
+  - Settled pending `start()` with `{ ok: false, reason: 'stopped' }` when `stop()` runs before `RDY0` in `screen-audio-capture.mjs`.
+  - Isolated `image-decoder` into its own `DECODER_PARTITION` session in `main.js` and `image-decoder.mjs`, kept the decoder window open while other concurrent `decode()` jobs remain active, serialized `copy()` in both `image-decoder.mjs` and `image-decoder.js`, and removed `ipcMain` listeners in `dispose()` for `image-decoder.mjs` and `music-eval.mjs`.
+  - Added `if (!node) throw new Error('Not logged in')` guards to `asscrack:create-channel` and `asscrack:voice-channel-create` / `rename` / `delete` in `main.js`.
+  - Added `timeoutMs` (`15000` ms default) and `AbortSignal.timeout` wrappers to `Innertube.create`, `getBasicInfo`, `getPlaylist`, and `probe` `fetch` in `music-source.mjs`.
+  - Aborted stale-version downloads and started the newer download immediately in `updater.mjs` when `receivePeer()` advances `best`, and replaced `writeSync` into `${target}.part` with async `fh.write` into `${target}.${process.pid}.<8hex>.part`.
+  - Verified (`127.0.0.1`): `node --test test/screen-audio-capture.test.mjs test/image-decoder.test.mjs test/music-eval.test.mjs test/music-source.test.mjs test/updater.test.mjs test/room-ipc.test.mjs` (`31` pass, `0` fail); `npm test` (`1472` tests: `1441` pass, `18` skipped, `13` fail — `8` pre-existing `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs`, and `5` parallel-load timing failures in `test/friends-offline.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-relay.test.mjs`, and `test/relay.test.mjs` that passed `19`/`19` and `2`/`2` on rerun); `this PC`: `node tools/app-smoke-check.mjs` (`0` errors).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.

@@ -82,10 +82,12 @@ export function createMusicEval({ BrowserWindow, ipc, page, preload, isFrame, lo
         return out;
     }
 
-    ipc.on(RESULT, (event, id, textValue) => {
+    const onResult = (event, id, textValue) => {
         if (!win || !isFrame(win, event) || !jobs.has(id)) return;
         finish(id, parse(textValue));
-    });
+    };
+
+    ipc.on(RESULT, onResult);
 
     // Gives { sig, n } or null.
     async function run(code) {
@@ -103,7 +105,9 @@ export function createMusicEval({ BrowserWindow, ipc, page, preload, isFrame, lo
     }
 
     function dispose() {
+        if (disposed) return;
         disposed = true;
+        ipc.removeListener?.(RESULT, onResult);
         close();
     }
 

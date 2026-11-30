@@ -35,3 +35,20 @@ test('main.js registers asscrack:invite as a room query, not as a room handle ca
     assert.ok(source.includes("queryRoomIpc('asscrack:invite'"), 'asscrack:invite is not a query');
     assert.ok(!source.includes("handleRoomIpc('asscrack:invite'"), 'asscrack:invite is still a handle call');
 });
+
+test('main.js guards channel and voice-channel IPC handlers when not logged in and isolates image-decoder partition', async () => {
+    const source = await readFile(new URL('../src/application/main.js', import.meta.url), 'utf8');
+    for (const ch of [
+        'asscrack:create-channel',
+        'asscrack:voice-channel-create',
+        'asscrack:voice-channel-rename',
+        'asscrack:voice-channel-delete'
+    ]) {
+        const idx = source.indexOf(`handleRoomIpc('${ch}'`);
+        assert.ok(idx !== -1, `missing handler for ${ch}`);
+        const slice = source.slice(idx, idx + 220);
+        assert.match(slice, /if \(!node\) throw new Error\('Not logged in'\)/, `${ch} must guard against null node`);
+    }
+    assert.match(source, /createImageDecoder\(\{[\s\S]*partition:\s*DECODER_PARTITION/);
+    assert.match(source, /session\.fromPartition\(DECODER_PARTITION\)/);
+});

@@ -364,7 +364,8 @@ const receivedFiles = new Map();
 const restoringDownloads = new Map();
 // L7: the previews of peer images are decoded in a hidden sandboxed window (image-decoder.mjs), not here.
 const DECODER_PAGE = appPage('image-decoder.html');
-const imageDecoder = createImageDecoder({ BrowserWindow, ipc: ipcMain, page: DECODER_PAGE,
+const DECODER_PARTITION = 'image-decoder';
+const imageDecoder = createImageDecoder({ BrowserWindow, ipc: ipcMain, page: DECODER_PAGE, partition: DECODER_PARTITION,
     preload: path.join(__dirname, 'image-decoder-preload.cjs'), lock: lockDesktopNavigation,
     isFrame: (win, event) => isDesktopFrame(win, event.sender, event.senderFrame, DECODER_PAGE) });
 // 1.0.6: profile pictures (avatars.mjs) in <data folder>/avatars. The decoder window above makes and checks each picture.
@@ -2042,12 +2043,24 @@ handleRoomIpc('asscrack:whisper-peers', () => node?.whisperPeers() ?? []);
 handleRoomIpc('asscrack:whisper-send', (_event, peerId, text, id) => node?.sendWhisper(peerId, text, id) ?? 'unavailable');
 
 handleRoomIpc('asscrack:channels', () => node?.channels());
-handleRoomIpc('asscrack:create-channel', (_event, name) => node.createChannel(name));
+handleRoomIpc('asscrack:create-channel', (_event, name) => {
+    if (!node) throw new Error('Not logged in');
+    return node.createChannel(name);
+});
 // G6: the voice channels. Only the room owner edits them; the node throws a plain text error for the window.
 handleRoomIpc('asscrack:voice-channels', () => node?.voiceChannels());
-handleRoomIpc('asscrack:voice-channel-create', (_event, name) => node.createVoiceChannel(String(name ?? '')));
-handleRoomIpc('asscrack:voice-channel-rename', (_event, id, name) => node.renameVoiceChannel(String(id ?? ''), String(name ?? '')));
-handleRoomIpc('asscrack:voice-channel-delete', (_event, id) => node.deleteVoiceChannel(String(id ?? '')));
+handleRoomIpc('asscrack:voice-channel-create', (_event, name) => {
+    if (!node) throw new Error('Not logged in');
+    return node.createVoiceChannel(String(name ?? ''));
+});
+handleRoomIpc('asscrack:voice-channel-rename', (_event, id, name) => {
+    if (!node) throw new Error('Not logged in');
+    return node.renameVoiceChannel(String(id ?? ''), String(name ?? ''));
+});
+handleRoomIpc('asscrack:voice-channel-delete', (_event, id) => {
+    if (!node) throw new Error('Not logged in');
+    return node.deleteVoiceChannel(String(id ?? ''));
+});
 handleRoomIpc('asscrack:send', (_event, text, channelId) => {
     if (!node) throw new Error('Not logged in');
     // Saved rooms (milestone 6): the window gets the record. An archive error does not stop the send.
@@ -3096,6 +3109,12 @@ app.whenReady().then(async () => {
     musicEvalSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     musicEvalSession.setPermissionCheckHandler(() => false);
     musicEvalSession.on('will-download', event => event.preventDefault());
+    // L7: isolated in-memory session for the hidden image decoder window.
+    const decoderSession = session.fromPartition(DECODER_PARTITION);
+    decoderSession.protocol.handle(APP_SCHEME, createAppHandler({ root: __dirname }));
+    decoderSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    decoderSession.setPermissionCheckHandler(() => false);
+    decoderSession.on('will-download', event => event.preventDefault());
     const appHandler = createAppHandler({ root: __dirname,
         extra: { [RNNOISE_WORKLET]: require.resolve('@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js') } });
     // 1.0.6: /avatar/<hash> and /avatar-pick/<token> (avatars.mjs), else the files of the app.

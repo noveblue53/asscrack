@@ -262,6 +262,11 @@ export function createScreenAudioCapture({ spawn, platform = process.platform, r
         if (!cur) return;
         cur.ended = true;
         clearTimeout(cur.timer);
+        cur.timer = null;
+        if (!cur.ready) {
+            cur.settleStart?.({ ok: false, reason: 'stopped' });
+            return;
+        }
         try { cur.child?.kill?.(); } catch { /* ended */ }
     }
 
@@ -289,9 +294,12 @@ export function createScreenAudioCapture({ spawn, platform = process.platform, r
                 resolve({ ok: false, reason: 'spawn' });
                 return;
             }
-            const state = { child, ready: false, ended: false, buf: Buffer.alloc(0), timer: null };
+            const state = { child, ready: false, ended: false, buf: Buffer.alloc(0), timer: null, settleStart: null };
             current = state;
+            let settled = false;
             const settleStart = result => {
+                if (settled) return;
+                settled = true;
                 clearTimeout(state.timer);
                 state.timer = null;
                 if (!result.ok) {
@@ -301,6 +309,7 @@ export function createScreenAudioCapture({ spawn, platform = process.platform, r
                 }
                 resolve(result);
             };
+            state.settleStart = settleStart;
             state.timer = setTimeout(() => {
                 if (!state.ready && !state.ended) {
                     log('WARN', 'screen audio loopback startup timed out');

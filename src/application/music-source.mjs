@@ -17,6 +17,7 @@ export const YOUTUBE_CLIENTS = Object.freeze(['VISIONOS', 'ANDROID_VR', 'TV_SIMP
 // The app clients: their stream URL works as YouTube gives it (no player script), with their own agent.
 const NO_PLAYER = new Set(['VISIONOS', 'ANDROID_VR']);
 const SESSION_MS = 30 * 60 * 1000;
+const DEFAULT_TIMEOUT_MS = 15000;
 const DESKTOP_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 export const sourceError = (kind, text) => Object.assign(new Error(text ?? kind), { kind });
@@ -34,10 +35,32 @@ const text = value => {
 // fetch: the fetch of the library and of the probe. now(): the clock. log(level, text): the log of the app; it gets
 // the client name and a status, never a URL or a video ID.
 export function createYouTubeSource({ load = () => import('youtubei.js'), evaluate, fetch = globalThis.fetch, now = Date.now,
-    log = () => {} } = {}) {
+    log = () => {}, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     let session = null;
     let pending = null;
     let lib = null;
+
+    function timedFetch(input, init) {
+        const sig = AbortSignal.timeout(timeoutMs);
+        const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        const signal = existing ? AbortSignal.any([existing, sig]) : sig;
+        return fetch(input, { ...init, signal });
+    }
+
+    async function withTimeout(promise, ms = timeoutMs) {
+        let timer;
+        try {
+            return await Promise.race([
+                promise,
+                new Promise((_resolve, reject) => {
+                    timer = setTimeout(() => reject(sourceError('unavailable', 'YouTube request timed out')), ms);
+                    timer?.unref?.();
+                })
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
 
     async function innertube() {
         if (session && now() - session.at < SESSION_MS) return session.yt;
@@ -51,7 +74,7 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
                         if (!result) throw new Error('The player script gave no result');
                         return result;
                     };
-                    const yt = await lib.Innertube.create({ retrieve_player: true, fetch: (...args) => fetch(...args) });
+                    const yt = await withTimeout(lib.Innertube.create({ retrieve_player: true, fetch: timedFetch }));
                     session = { yt, at: now() };
                     return yt;
                 } catch (err) {
@@ -75,7 +98,7 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
                 if (!VIDEO_ID.test(request.video)) throw sourceError('refused');
                 let refused = false;
                 for (const client of YOUTUBE_CLIENTS) {
-                    const info = await yt.getBasicInfo(request.video, { client }).catch(() => null);
+                    const info = await withTimeout(yt.getBasicInfo(request.video, { client })).catch(() => null);
                     if (!info) continue;
                     if (!playable(info)) { refused = true; continue; }
                     return [{ video: request.video, title: text(info.basic_info?.title) || 'YouTube video',
@@ -84,7 +107,8 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
                 throw sourceError(refused ? 'refused' : 'unavailable');
             }
             if (typeof request?.list === 'string' && LIST_ID.test(request.list)) {
-                const list = await yt.getPlaylist(request.list).catch(err => {
+                const list = await withTimeout(yt.getPlaylist(request.list)).catch(err => {
+                    if (err?.kind) throw err;
                     throw sourceError(/not found|does not exist|private|unavailable/i.test(String(err?.message)) ? 'refused' : 'unavailable');
                 });
                 const out = [];
@@ -115,7 +139,7 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
 
     // One probe of 1 KB at a byte offset. Gives the HTTP status.
     async function probe(url, headers, at) {
-        const response = await fetch(`${url}&range=${at}-${at + 1023}`, { headers, redirect: 'follow' });
+        const response = await withTimeout(timedFetch(`${url}&range=${at}-${at + 1023}`, { headers, redirect: 'follow' }));
         await response.body?.cancel?.().catch?.(() => {});
         return response.status;
     }
@@ -128,7 +152,7 @@ export function createYouTubeSource({ load = () => import('youtubei.js'), evalua
         let refused = false;
         for (const client of YOUTUBE_CLIENTS) {
             try {
-                const info = await yt.getBasicInfo(video, { client });
+                const info = await withTimeout(yt.getBasicInfo(video, { client }));
                 if (!playable(info)) {
                     refused = true;
                     log('INFO', `Music: YouTube client ${client}: status ${String(info?.playability_status?.status).slice(0, 32)}`);
