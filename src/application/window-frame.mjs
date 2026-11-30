@@ -78,7 +78,7 @@ export function createWindowFrame(profile, platform = process.platform) {
             }
         }
         const reportState = () => {
-            if (!win.isDestroyed()) win.webContents.send('asscrack:frame-changed', stateFor(win));
+            if (!win.isDestroyed() && !contents.isDestroyed()) contents.send('asscrack:frame-changed', stateFor(win));
         };
         win.on('maximize', reportState);
         win.on('unmaximize', reportState);
