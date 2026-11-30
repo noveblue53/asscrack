@@ -15,7 +15,8 @@
 // - A failed check is quiet: a log line and a note in About.
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync,
-    unlinkSync, writeSync } from 'node:fs';
+    unlinkSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { compareVersions, downloadName, fileMatches, MAX_MANIFEST_BYTES, MAX_SIGNATURE_TEXT, parseVersion, verifyManifest } from './update-manifest.mjs';
 
@@ -274,7 +275,7 @@ export function createUpdater({ currentVersion, kind = null, publicKey, source, 
         const abort = () => controller.abort();
         signal?.addEventListener('abort', abort);
         let idle = setTimeout(abort, DOWNLOAD_IDLE_MS);
-        const fd = openSync(part, 'w');
+        const fh = await open(part, 'wx');
         try {
             const response = await fetch(url, { signal: controller.signal, redirect: 'follow',
                 headers: { 'User-Agent': USER_AGENT, Accept: 'application/octet-stream' } });
@@ -292,13 +293,16 @@ export function createUpdater({ currentVersion, kind = null, publicKey, source, 
                 hash.update(chunk);
                 const data = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
                 let offset = 0;
-                while (offset < data.length) offset += writeSync(fd, data, offset);
+                while (offset < data.length) {
+                    const { bytesWritten } = await fh.write(data, offset, data.length - offset);
+                    offset += bytesWritten;
+                }
             }
             if (!fileMatches(entry, size, hash.digest('hex'))) throw new Error('the size or the SHA-256 does not agree with the manifest');
         } finally {
             clearTimeout(idle);
             signal?.removeEventListener('abort', abort);
-            closeSync(fd);
+            await fh.close();
         }
     }
 
@@ -317,8 +321,16 @@ export function createUpdater({ currentVersion, kind = null, publicKey, source, 
         return { folder: folders.downloads(), fallback: true };
     }
 
+    let wantRedownload = false;
     function download() {
-        if (stopped || !kind || !newer() || ready || downloading) return downloading ?? Promise.resolve(view());
+        if (stopped || !kind || !newer() || ready) return downloading ?? Promise.resolve(view());
+        if (downloading) {
+            if (downloading.version !== best.manifest.version) {
+                wantRedownload = true;
+                downloading.abort();
+            }
+            return downloading;
+        }
         const entry = best.manifest.files[kind];
         if (!entry) {
             downloadNote = 'This release has no file for this build.';
@@ -339,7 +351,7 @@ export function createUpdater({ currentVersion, kind = null, publicKey, source, 
                     const have = await hashFile(target);
                     if (!fileMatches(entry, have.size, have.sha256)) throw new Error(`an other file has the name ${entry.name}`);
                 } else {
-                    part = `${target}.part`;
+                    part = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.part`;
                     await downloadTo(source.file(`v${version}`, downloadName(entry)), part, entry, controller.signal);
                     renameSync(part, target);
                     part = null;
@@ -349,15 +361,23 @@ export function createUpdater({ currentVersion, kind = null, publicKey, source, 
                     log('INFO', `Update: ASSCRACK ${version} is ready (${kind}${fallback ? ', in Downloads' : ''})`);
                 }
             } catch (err) {
-                downloadNote = 'Download didn\'t complete. Retrying at the next check.';
-                log('WARN', `Update download failed: ${err?.message ?? err}`);
+                if (!stopped && best?.manifest.version === version) {
+                    downloadNote = 'Download didn\'t complete. Retrying at the next check.';
+                    log('WARN', `Update download failed: ${err?.message ?? err}`);
+                }
                 if (part) { try { rmSync(part, { force: true }); } catch { /* ignore */ } }
             } finally {
                 downloading = null;
                 emit();
             }
+            if (!stopped && !ready && newer() && best.manifest.version !== version && (enabled || wantRedownload)) {
+                wantRedownload = false;
+                return download();
+            }
+            wantRedownload = false;
             return view();
         })();
+        downloading.version = version;
         downloading.abort = () => controller.abort();
         return downloading;
     }

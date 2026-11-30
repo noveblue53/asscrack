@@ -84,3 +84,125 @@ test('the decoder window is sandboxed, accepts a result only from its own frame,
     decoder.dispose();
     assert.equal(await decoder.decode({ bytes: png, width: 1, height: 1 }, 65536), null);
 });
+
+test('createImageDecoder isolates partition, keeps window alive on one slow job among concurrent decodes, serializes copy(), and removes ipc listeners on dispose()', async () => {
+    const { createImageDecoder } = await import('../src/application/image-decoder.mjs');
+    const { ipc, windows, Win } = fakeElectron();
+    const copiedAt = [];
+    class CopyWin extends Win {
+        constructor(options) {
+            super(options);
+            this.webContents.copyImageAt = (x, y) => copiedAt.push([x, y]);
+        }
+    }
+    const timers = [];
+    const decoder = createImageDecoder({
+        BrowserWindow: CopyWin,
+        ipc,
+        page: 'asscrack-app://app/image-decoder.html',
+        preload: 'p.cjs',
+        partition: 'image-decoder',
+        isFrame: (win, event) => event.sender === win.webContents,
+        timeoutMs: 1000,
+        idleMs: 5000,
+        setTimer: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
+        clearTimer: t => { if (t) t.on = false; }
+    });
+
+    // 1. Concurrent decodes: first times out, window stays alive, second succeeds.
+    const slowJob = decoder.decode({ bytes: png, width: 1, height: 1 }, 65536);
+    const fastJob = decoder.decode({ bytes: png, width: 1, height: 1 }, 65536);
+    await new Promise(r => setImmediate(r));
+    const [win] = windows;
+    assert.equal(win.options.webPreferences.partition, 'image-decoder');
+    assert.equal(win.webContents.sent.length, 2);
+    const slowId = win.webContents.sent[0][1];
+    const fastId = win.webContents.sent[1][1];
+    const slowTimer = timers.find(t => t.on && t.ms === 1000);
+    slowTimer.fn();
+    assert.equal(await slowJob, null);
+    assert.equal(win.destroyed, false, 'window must stay open while fastJob is still pending');
+    ipc.emit('asscrack:image-decoded', { sender: win.webContents }, fastId, new Uint8Array(png));
+    assert.deepEqual(await fastJob, png);
+    assert.notEqual(slowId, fastId);
+
+    // 2. Concurrent copy() calls are serialized.
+    const c1 = decoder.copy(png);
+    const c2 = decoder.copy(png);
+    await new Promise(r => setImmediate(r));
+    const copySent = () => win.webContents.sent.filter(args => args[0] === 'asscrack:image-copy');
+    assert.equal(copySent().length, 1, 'second copy must wait until first copy finishes');
+    ipc.emit('asscrack:image-copy-ready', { sender: win.webContents }, copySent()[0][1], true);
+    assert.equal(await c1, true);
+    await new Promise(r => setImmediate(r));
+    assert.equal(copySent().length, 2, 'second copy runs after first finishes');
+    ipc.emit('asscrack:image-copy-ready', { sender: win.webContents }, copySent()[1][1], true);
+    assert.equal(await c2, true);
+    assert.deepEqual(copiedAt, [[0, 0], [0, 0]]);
+
+    // 3. dispose() removes ipc listeners.
+    assert.ok(ipc.listenerCount('asscrack:image-decoded') > 0);
+    assert.ok(ipc.listenerCount('asscrack:image-copy-ready') > 0);
+    decoder.dispose();
+    assert.equal(ipc.listenerCount('asscrack:image-decoded'), 0);
+    assert.equal(ipc.listenerCount('asscrack:image-copy-ready'), 0);
+});
+
+test('image-decoder.js serializes onCopy so concurrent calls do not overwrite shown while decode is pending', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const vm = await import('node:vm');
+    const code = await readFile(new URL('../src/application/image-decoder.js', import.meta.url), 'utf8');
+    let onCopyHandler = null;
+    const readyCalls = [];
+    const prepended = [];
+    const decodeDeferreds = [];
+
+    class FakeImage {
+        constructor() {
+            this.naturalWidth = 1;
+            this.naturalHeight = 1;
+            this.removed = false;
+        }
+        remove() { this.removed = true; }
+        decode() {
+            return new Promise(resolve => decodeDeferreds.push({ img: this, resolve }));
+        }
+    }
+    class FakeFileReader {
+        readAsDataURL() {
+            queueMicrotask(() => {
+                this.result = 'data:image/png;base64,AAAA';
+                this.onload?.();
+            });
+        }
+    }
+    const sandbox = {
+        window: {
+            imageDecoder: {
+                onCopy: fn => { onCopyHandler = fn; },
+                copyReady: (id, ok) => readyCalls.push([id, ok]),
+                onJob: () => {},
+                reply: () => {}
+            }
+        },
+        document: { body: { prepend: el => prepended.push(el) } },
+        Image: FakeImage,
+        FileReader: FakeFileReader,
+        Blob
+    };
+    vm.runInNewContext(code, sandbox);
+
+    onCopyHandler(1, new Uint8Array([1, 2]));
+    onCopyHandler(2, new Uint8Array([3, 4]));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(prepended.length, 1, 'second copy must not prepend or remove shown while first decode is pending');
+    assert.equal(prepended[0].removed, false);
+    decodeDeferreds[0].resolve();
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(readyCalls[0], [1, true]);
+    assert.equal(prepended.length, 2);
+    assert.equal(prepended[0].removed, true);
+    decodeDeferreds[1].resolve();
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(readyCalls, [[1, true], [2, true]]);
+});

@@ -106,19 +106,22 @@
         });
     }
     let shown = null;
-    window.imageDecoder.onCopy?.(async (id, bytes) => {
-        if (shown) { shown.remove(); shown = null; }
-        let ok = false;
-        try {
-            const image = new Image();
-            image.className = 'copy';
-            image.src = await dataUrl(bytes);
-            document.body.prepend(image);
-            shown = image;
-            await image.decode();
-            ok = image.naturalWidth > 0 && image.naturalHeight > 0;
-        } catch { ok = false; }
-        window.imageDecoder.copyReady(id, ok);
+    let copyChain = Promise.resolve();
+    window.imageDecoder.onCopy?.((id, bytes) => {
+        copyChain = copyChain.then(async () => {
+            if (shown) { shown.remove(); shown = null; }
+            let ok = false;
+            try {
+                const image = new Image();
+                image.className = 'copy';
+                image.src = await dataUrl(bytes);
+                document.body.prepend(image);
+                shown = image;
+                await image.decode();
+                ok = image.naturalWidth > 0 && image.naturalHeight > 0;
+            } catch { ok = false; }
+            window.imageDecoder.copyReady(id, ok);
+        });
     });
 
     window.imageDecoder.onJob(async (id, bytes, size) => {
