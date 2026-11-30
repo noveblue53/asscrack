@@ -5,12 +5,22 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Friends – ASSCRACK</title>
   <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="window-frame.css">
+  <link rel="stylesheet" href="popout-frame.css">
   <link rel="stylesheet" href="friends.css">
   <link rel="stylesheet" href="friends-window.css">
   <link rel="stylesheet" href="avatars.css">
   <link rel="stylesheet" href="ui-state.css">
 </head>
 <body>
+  <header id="titlebar">
+    <span id="window-brand">Friends – ASSCRACK</span>
+    <div id="window-controls" role="group" aria-label="Window controls" hidden>
+      <button type="button" id="window-minimize" aria-label="Minimize window" title="Minimize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-maximize" aria-label="Maximize window" title="Maximize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-close" aria-label="Close window" title="Close window"><span aria-hidden="true"></span></button>
+    </div>
+  </header>
   <!-- 1.0.1: the Friends window (friends-popout.mjs). friends-ui.js fills the panel, as in the room window. -->
   <aside id="friends-panel" data-mode="window" aria-labelledby="friends-title">
     <div class="friends-head">
@@ -49,6 +59,7 @@
       <button id="friend-name-save">Save</button>
     </form>
   </dialog>
+  <script src="window-frame.js"></script>
   <script src="friends-window.js"></script>
   <script src="friends-ui.js"></script>
 </body>

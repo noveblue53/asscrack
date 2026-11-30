@@ -21,46 +21,72 @@ export function createWindowFrame(profile, platform = process.platform) {
         ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#205a45', symbolColor: '#ffffff', height: 36 } }
         : mode === 'mac' ? { titleBarStyle: 'hiddenInset' } : { frame: false };
 
+    const attached = new Map(); // webContents -> { win, page }
+    let registeredIpc = null;
+
     function attach(win, ipc, page) {
-        const state = () => ({ mode, maximized: win.isMaximized(), canChooseSystemButtons: platform === 'win32', systemButtons });
+        const stateFor = target => ({
+            mode,
+            maximized: target.isMaximized(),
+            canChooseSystemButtons: platform === 'win32',
+            systemButtons
+        });
         const handlers = {
-            state,
-            action(action) {
-                if (mode !== 'glass') return;
-                if (action === 'minimize') win.minimize();
-                if (action === 'maximize') {
-                    if (win.isMaximized()) win.unmaximize();
-                    else win.maximize();
-                }
-                if (action === 'close') win.close();
+            state(target) {
+                return stateFor(target);
             },
-            system(enabled) {
+            action(target, action) {
+                if (mode !== 'glass') return;
+                if (action === 'minimize') target.minimize();
+                if (action === 'maximize') {
+                    if (target.isMaximized()) target.unmaximize();
+                    else target.maximize();
+                }
+                if (action === 'close') target.close();
+            },
+            system(_target, enabled) {
                 if (platform !== 'win32' || typeof enabled !== 'boolean') throw new Error('Unsupported window control setting');
                 const temp = file + '.' + process.pid + '.tmp';
                 writeFileSync(temp, JSON.stringify({ systemButtons: enabled }));
                 renameSync(temp, file);
                 systemButtons = enabled;
-                return state();
+                for (const entry of attached.values()) {
+                    if (!entry.win.isDestroyed()) entry.win.webContents.send('asscrack:frame-changed', stateFor(entry.win));
+                }
+                return stateFor(_target);
             },
-            colors(frameColor, ink) {
+            colors(target, frameColor, ink) {
                 const color = overlayColor(frameColor);
                 const symbolColor = overlayColor(ink);
                 if (mode === 'overlay' && color && symbolColor) {
-                    win.setTitleBarOverlay({ color, symbolColor, height: 36 });
+                    target.setTitleBarOverlay({ color, symbolColor, height: 36 });
                 }
             }
         };
-        for (const [key, handle] of Object.entries(handlers)) {
-            ipc.handle('asscrack:frame-' + key, (event, ...args) => {
-                if (!isDesktopFrame(win, event.sender, event.senderFrame, page)) throw new Error('Unknown window');
-                return handle(...args);
-            });
+        attached.set(win.webContents, { win, page });
+        if (registeredIpc !== ipc) {
+            registeredIpc = ipc;
+            for (const [key, handle] of Object.entries(handlers)) {
+                ipc.handle('asscrack:frame-' + key, (event, ...args) => {
+                    const entry = attached.get(event.sender);
+                    if (!entry || !isDesktopFrame(entry.win, event.sender, event.senderFrame, entry.page)) {
+                        throw new Error('Unknown window');
+                    }
+                    return handle(entry.win, ...args);
+                });
+            }
         }
-        const reportState = () => win.webContents.send('asscrack:frame-changed', state());
+        const reportState = () => {
+            if (!win.isDestroyed()) win.webContents.send('asscrack:frame-changed', stateFor(win));
+        };
         win.on('maximize', reportState);
         win.on('unmaximize', reportState);
         win.once('closed', () => {
-            for (const key of Object.keys(handlers)) ipc.removeHandler('asscrack:frame-' + key);
+            attached.delete(win.webContents);
+            if (attached.size === 0 && registeredIpc === ipc) {
+                for (const key of Object.keys(handlers)) ipc.removeHandler('asscrack:frame-' + key);
+                registeredIpc = null;
+            }
         });
     }
     return { options, attach };

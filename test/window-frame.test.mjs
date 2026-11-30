@@ -61,3 +61,36 @@ test('Windows frame forwards genuine window actions and remembers the native ove
     assert.deepEqual(createWindowFrame(dir, 'win32').options, glass.options);
     assert.equal(attach(createWindowFrame(dir, 'linux')).action('state').canChooseSystemButtons, false);
 });
+
+test('windowFrame supports multiple attached windows and removes IPC handlers only when the last closes', async t => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'frame-multi-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const frame = createWindowFrame(dir, 'win32');
+    const handlers = new Map();
+    const ipc = {
+        handle(name, fn) { handlers.set(name, fn); },
+        removeHandler(name) { handlers.delete(name); }
+    };
+    function makeWin(page) {
+        const calls = [];
+        const win = new EventEmitter();
+        Object.assign(win, {
+            webContents: { mainFrame: { url: page }, isDestroyed: () => false, send: () => {} },
+            isDestroyed: () => false,
+            isMaximized: () => false,
+            minimize: () => calls.push('minimize'),
+            close: () => calls.push('close')
+        });
+        frame.attach(win, ipc, page);
+        return { win, calls };
+    }
+    const w1 = makeWin('file:///asscrack/index.html');
+    const w2 = makeWin('file:///asscrack/wordle-window.html');
+    handlers.get('asscrack:frame-action')({ sender: w2.win.webContents, senderFrame: w2.win.webContents.mainFrame }, 'close');
+    assert.deepEqual(w1.calls, []);
+    assert.deepEqual(w2.calls, ['close']);
+    w1.win.emit('closed');
+    assert.ok(handlers.size > 0, 'handlers stay registered while second window is open');
+    w2.win.emit('closed');
+    assert.equal(handlers.size, 0, 'handlers are removed after last window closes');
+});

@@ -5,10 +5,20 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>ASSCRACK</title>
   <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="window-frame.css">
+  <link rel="stylesheet" href="popout-frame.css">
   <link rel="stylesheet" href="friend-chat.css">
   <link rel="stylesheet" href="ui-state.css">
 </head>
 <body>
+  <header id="titlebar">
+    <span id="window-brand">Friend chat – ASSCRACK</span>
+    <div id="window-controls" role="group" aria-label="Window controls" hidden>
+      <button type="button" id="window-minimize" aria-label="Minimize window" title="Minimize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-maximize" aria-label="Maximize window" title="Maximize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-close" aria-label="Close window" title="Close window"><span aria-hidden="true"></span></button>
+    </div>
+  </header>
   <!-- G7a: one friend chat window (friend-chat.js). The main process binds it to one friend. -->
   <main>
     <header>
@@ -24,6 +34,7 @@
       <button id="send" type="submit">Send</button>
     </form>
   </main>
+  <script src="window-frame.js"></script>
   <script src="chat-links.js"></script>
   <script src="friend-chat.js"></script>
 </body>

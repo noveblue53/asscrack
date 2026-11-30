@@ -25,3 +25,13 @@ contextBridge.exposeInMainWorld('friendChat', {
 contextBridge.exposeInMainWorld('asscrack', {
     openLink: href => ipcRenderer.invoke('asscrack:friend-chat-open-link', String(href ?? ''))
 });
+
+contextBridge.exposeInMainWorld('desktopFrame', {
+    state: () => ipcRenderer.invoke('asscrack:frame-state'),
+    minimize: () => ipcRenderer.invoke('asscrack:frame-action', 'minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('asscrack:frame-action', 'maximize'),
+    close: () => ipcRenderer.invoke('asscrack:frame-action', 'close'),
+    useSystemButtons: enabled => ipcRenderer.invoke('asscrack:frame-system', enabled),
+    setColors: (color, ink) => ipcRenderer.invoke('asscrack:frame-colors', color, ink),
+    onChanged: listen('asscrack:frame-changed')
+});

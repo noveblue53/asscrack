@@ -16,14 +16,13 @@ const LINES_105 = ['view-buddies', 'view-buddy-drawer', 'view-side', 'view-trans
     'view-attention', 'view-shortcuts', 'view-about', 'view-startup', 'view-system-buttons', 'view-reset', 'view-idle',
     'view-close-idle', 'view-quit'];
 
+const TOP_ITEMS = ['view-theme', 'view-compact'];
 const GROUPS = [
-    ['Appearance', ['view-theme', 'view-compact']],
-    ['Layout', ['view-buddies', 'view-buddy-drawer', 'view-side', 'view-transfers', 'view-map', 'view-music', 'view-reset']],
-    ['Chat', ['view-previews', 'view-clear-previews']],
-    ['Status', ['view-availability', 'view-avatar', 'view-typing']],
-    ['Sound & voice', ['view-attention', 'view-voice-settings', 'view-voice', 'detach-voice']],
-    ['System', ['view-startup', 'view-close-idle', 'view-screen-forwarding', 'view-screen-hub-forwarding', 'view-swarm-seeding', 'view-auto-upnp', 'view-mobile-bridge', 'view-system-buttons', 'view-updates']],
-    ['Help', ['view-shortcuts', 'view-diag', 'view-whats-new', 'view-about']]
+    ['view-sub-layout', ['view-buddies', 'view-buddy-drawer', 'view-side', 'view-transfers', 'view-map', 'view-music', 'view-reset']],
+    ['view-sub-chat', ['view-previews', 'view-clear-previews', 'view-availability', 'view-avatar', 'view-typing']],
+    ['view-sub-sound', ['view-attention', 'view-voice-settings', 'view-voice', 'detach-voice']],
+    ['view-sub-system', ['view-startup', 'view-close-idle', 'view-screen-forwarding', 'view-screen-hub-forwarding', 'view-swarm-seeding', 'view-auto-upnp', 'view-mobile-bridge', 'view-system-buttons', 'view-updates']],
+    ['view-sub-help', ['view-shortcuts', 'view-diag', 'view-whats-new', 'view-about']]
 ];
 
 const room = extra => {
@@ -49,13 +48,15 @@ test('the title bar button is Settings, with a gear icon and the key Ctrl+,', ()
     assert.match(appShell, /\['Ctrl\+,', 'Settings menu'\]/);
 });
 
-test('the menu has the labeled groups in this sequence, and each line of 1.0.5 is still in the menu', () => {
+test('the menu has the collapsible category groups in this sequence, and each line of 1.0.5 is still in the menu', () => {
     const r = loadMenu();
+    for (const id of TOP_ITEMS) assert.ok(r.document.getElementById(id), id);
     const groups = r.menu.querySelectorAll('[role="group"]');
     const found = groups.map(group => {
-        const head = r.document.getElementById(group.getAttribute('aria-labelledby'));
-        assert.ok(head, 'the heading of the group exists');
-        return [head.textContent, group.querySelectorAll('[role^="menuitem"]').map(li => li.id)];
+        const toggle = r.document.getElementById(group.getAttribute('aria-labelledby'));
+        assert.ok(toggle && toggle.classList.contains('view-sub-toggle'), 'the toggle of the group exists');
+        assert.equal(group.hidden, true, 'submenus start collapsed');
+        return [toggle.id, group.querySelectorAll('[role^="menuitem"]').map(li => li.id)];
     });
     assert.deepEqual(found, GROUPS);
     const all = r.items().map(li => li.id);
@@ -64,6 +65,43 @@ test('the menu has the labeled groups in this sequence, and each line of 1.0.5 i
     assert.deepEqual(all.slice(-2), ['view-idle', 'view-quit']);
     // No line is twice in the menu.
     assert.equal(new Set(all).size, all.length);
+});
+
+test('clicking or using ArrowRight/ArrowLeft expands and collapses category submenus', () => {
+    const r = room();
+    const layoutToggle = r.document.getElementById('view-sub-layout');
+    const layoutSub = r.document.getElementById('view-group-layout');
+    const helpToggle = r.document.getElementById('view-sub-help');
+    const helpSub = r.document.getElementById('view-group-help');
+
+    r.toggle.click();
+    assert.equal(layoutSub.hidden, true);
+    layoutToggle.click();
+    assert.equal(layoutSub.hidden, false);
+    assert.equal(layoutToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(r.menu.hidden, false);
+
+    // Expanding another category collapses the previous one.
+    helpToggle.click();
+    assert.equal(helpSub.hidden, false);
+    assert.equal(layoutSub.hidden, true);
+    assert.equal(layoutToggle.getAttribute('aria-expanded'), 'false');
+
+    // ArrowLeft collapses back to the toggle.
+    r.document.getElementById('view-shortcuts').focus();
+    r.key('ArrowLeft');
+    assert.equal(helpSub.hidden, true);
+    assert.equal(r.document.activeElement, helpToggle);
+
+    // ArrowRight expands and focuses the first visible item.
+    r.key('ArrowRight');
+    assert.equal(helpSub.hidden, false);
+    assert.equal(r.document.activeElement.id, 'view-shortcuts');
+
+    // Closing the menu collapses all submenus.
+    r.key('Escape');
+    assert.equal(r.menu.hidden, true);
+    assert.equal(helpSub.hidden, true);
 });
 
 test('Ctrl+, opens the Settings menu with the focus on the first line, and closes it again', () => {

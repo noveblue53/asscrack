@@ -313,10 +313,14 @@
         // The update part of About (updates-ui.js loads after this file).
         const updates = byId('view-updates');
         if (updates) updates.hidden = !window.updatesUi;
-        // A group with no visible line is hidden: no heading with no lines. Other scripts show or hide some lines
+        // A group with no visible child item is hidden. Other scripts show or hide some lines
         // (startup-ui.js, window-frame.js), thus this runs each time the menu opens.
         for (const group of viewMenu.querySelectorAll('.view-group')) {
-            group.hidden = !Array.from(group.querySelectorAll('[role^="menuitem"]')).some(line => !line.hidden);
+            const sub = group.querySelector('.view-sub') ?? group;
+            const anyVisible = Array.from(sub.querySelectorAll('[role^="menuitem"]')).some(line => !line.hidden);
+            group.hidden = !anyVisible;
+            const toggle = group.querySelector('.view-sub-toggle');
+            if (toggle) toggle.hidden = !anyVisible;
         }
         if (items.side) {
             items.side.textContent = pref.buddySide === 'left' ? 'Move Buddies to the right' : 'Move Buddies to the left';
@@ -584,8 +588,34 @@
         focusItem(index);
     }
 
+    function toggleSubmenu(toggle, expand) {
+        if (!toggle || !viewMenu) return null;
+        const subId = toggle.getAttribute('aria-controls');
+        const sub = (subId && byId(subId)) || toggle.closest('.view-group')?.querySelector('.view-sub');
+        if (!sub) return null;
+        const next = expand === undefined ? sub.hidden : Boolean(expand);
+        if (next) {
+            for (const other of viewMenu.querySelectorAll('.view-sub')) {
+                if (other !== sub) other.hidden = true;
+            }
+            for (const otherToggle of viewMenu.querySelectorAll('.view-sub-toggle')) {
+                if (otherToggle !== toggle) otherToggle.setAttribute('aria-expanded', 'false');
+            }
+        }
+        sub.hidden = !next;
+        toggle.setAttribute('aria-expanded', String(next));
+        return sub;
+    }
+
+    function collapseAllSubmenus() {
+        if (!viewMenu) return;
+        for (const sub of viewMenu.querySelectorAll('.view-sub')) sub.hidden = true;
+        for (const toggle of viewMenu.querySelectorAll('.view-sub-toggle')) toggle.setAttribute('aria-expanded', 'false');
+    }
+
     function closeMenu(returnFocus) {
         if (!isMenuOpen()) return;
+        collapseAllSubmenus();
         viewMenu.hidden = true;
         viewToggle.setAttribute('aria-expanded', 'false');
         if (returnFocus) viewToggle.focus({ preventScroll: true });
@@ -624,6 +654,10 @@
 
     function activate(item, keepOpen) {
         if (!item) return;
+        if (item.classList.contains('view-sub-toggle')) {
+            toggleSubmenu(item);
+            return;
+        }
         const isCheck = item.getAttribute('role') === 'menuitemcheckbox';
         const stay = keepOpen && isCheck;
         if (item === items.drawer) {
@@ -706,6 +740,27 @@
                 case 'End': focusItem(-1); break;
                 case 'Enter': activate(list[index], false); break;
                 case ' ': activate(list[index], true); break;
+                case 'ArrowRight': {
+                    const current = list[index];
+                    if (current?.classList.contains('view-sub-toggle')) {
+                        const sub = toggleSubmenu(current, true);
+                        const first = sub ? Array.from(sub.querySelectorAll('[role^="menuitem"]')).find(el => !el.hidden) : null;
+                        if (first) first.focus({ preventScroll: true });
+                    }
+                    break;
+                }
+                case 'ArrowLeft': {
+                    const current = list[index];
+                    const sub = current?.closest('.view-sub');
+                    const toggle = sub
+                        ? viewMenu.querySelector(`.view-sub-toggle[aria-controls="${sub.id}"]`)
+                        : (current?.classList.contains('view-sub-toggle') && current.getAttribute('aria-expanded') === 'true' ? current : null);
+                    if (toggle) {
+                        toggleSubmenu(toggle, false);
+                        toggle.focus({ preventScroll: true });
+                    }
+                    break;
+                }
                 case 'Escape':
                     event.stopPropagation();
                     closeMenu(true);

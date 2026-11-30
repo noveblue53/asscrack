@@ -1,0 +1,38 @@
+/* Shared custom frameless titlebar for popout windows (mirrors the main window theme). */
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--frame-height, 36px);
+  box-sizing: border-box;
+}
+
+body > main,
+body > aside {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  color: var(--frame-ink, #ffffff);
+  background: var(--glass, linear-gradient(180deg, #2d795f 0%, #205a45 55%, #174636 100%));
+  border-bottom: 1px solid var(--line, #90b8a8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-sizing: border-box;
+}
+
+#window-brand {
+  font-size: 13.5px;
+}
+
+#window-controls {
+  margin-left: auto;
+}

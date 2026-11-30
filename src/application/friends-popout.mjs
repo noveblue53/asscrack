@@ -19,7 +19,7 @@ const text128 = value => typeof value === 'string' && value.length > 0 && value.
 // links: friend-links.mjs. openChat(friendId): the friend chat window (friend-windows.mjs).
 // nearBounds(): the bounds of the room window (a first open shows the window on the same display).
 export function attachFriendsPopout({ BrowserWindow, ipc, screen, profile, assets, links, openChat, icon,
-    nearBounds = () => null, warn = () => {} }) {
+    windowFrame = null, nearBounds = () => null, warn = () => {} }) {
     const page = appPage('friends-window.html');
     let win = null;
 
@@ -52,14 +52,16 @@ export function attachFriendsPopout({ BrowserWindow, ipc, screen, profile, asset
             return true;
         }
         const bounds = startBounds();
+        const wf = typeof windowFrame === 'function' ? windowFrame() : windowFrame;
         const created = new BrowserWindow({
             x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
             minWidth: FRIENDS_WINDOW_MIN.width, minHeight: FRIENDS_WINDOW_MIN.height, title: 'Friends – ASSCRACK', show: false,
-            autoHideMenuBar: true, ...(icon ? { icon } : {}),
+            autoHideMenuBar: true, ...(icon ? { icon } : {}), ...(wf?.options ?? {}),
             webPreferences: { preload: path.join(assets, 'friends-window-preload.cjs'), nodeIntegration: false, sandbox: true, contextIsolation: true }
         });
         created.removeMenu?.();
         lockDesktopNavigation(created.webContents);
+        wf?.attach(created, ipc, page);
         win = created;
         created.on('page-title-updated', event => event.preventDefault());
         created.once('ready-to-show', () => {

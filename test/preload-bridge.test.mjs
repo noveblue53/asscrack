@@ -333,7 +333,7 @@ test('the G7a friend calls send text and a strict boolean; the chat window bridg
     const electron = { contextBridge: { exposeInMainWorld: (name, api) => { worlds[name] = api; } },
         ipcRenderer: { invoke: (...args) => { invoked.push(args); return Promise.resolve(null); }, on() {} } };
     vm.runInNewContext(chatSource, { require: () => electron, Promise, Number, String });
-    assert.deepEqual(Object.keys(worlds).sort(), ['asscrack', 'friendChat']);
+    assert.deepEqual(Object.keys(worlds).sort(), ['asscrack', 'desktopFrame', 'friendChat']);
     assert.deepEqual(Object.keys(worlds.asscrack), ['openLink']);
     worlds.friendChat.state();
     worlds.friendChat.lines(null);

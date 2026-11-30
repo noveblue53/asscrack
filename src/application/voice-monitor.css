@@ -1,5 +1,5 @@
 :root[data-theme] body { margin: 0; background: var(--surface); color: var(--ink); font: 14px "Segoe UI", sans-serif; }
-main { box-sizing: border-box; min-height: 100vh; padding: 8px 12px; }
+main { box-sizing: border-box; min-height: 100%; padding: 8px 12px; }
 .mic-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #mic[data-muted="true"] { color: var(--danger); }
 .share-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }

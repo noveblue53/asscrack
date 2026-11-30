@@ -1766,9 +1766,10 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
   left: 8px;
   margin-bottom: 6px;
   z-index: 40;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 286px;
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1778,14 +1779,55 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
 
 .emoji-picker[hidden] { display: none; }
 
-.emoji-option {
-  width: 28px;
-  height: 28px;
+.emoji-search {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.emoji-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 4px;
+}
+
+.emoji-tab {
+  flex: 1;
+  height: 26px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
-  font-size: 16px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-tab:hover,
+.emoji-tab.active {
+  background: #e9f5ff;
+  border-color: #b4d5f1;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 32px);
+  gap: 2px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.emoji-option {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 17px;
   line-height: 1;
   cursor: pointer;
 }
@@ -1795,18 +1837,31 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
   border-color: #b4d5f1;
 }
 
-#messages .btn-react {
-  padding: 0 5px;
+#messages button.btn-react {
+  position: absolute;
+  top: -9px;
+  right: 44px;
+  z-index: 1;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
   font-size: 12px;
-  line-height: 16px;
-  border-radius: 8px;
+  line-height: 18px;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  pointer-events: none;
+  transition: opacity 120ms ease;
 }
 
-#messages li:hover .btn-react,
-#messages li:focus-within .btn-react {
+#messages li.own button.btn-react {
+  right: auto;
+  left: 44px;
+}
+
+#messages li:hover button.btn-react,
+#messages li:focus-within button.btn-react,
+#messages li:focus button.btn-react {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .reaction-bar {
@@ -2320,6 +2375,30 @@ body.map-open #node-map:not([data-paused]) .nm-node.speaking .nm-pulse {
   user-select: none;
 }
 
+#view-menu .view-sub-toggle {
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+#view-menu .view-sub-toggle::after {
+  content: '▸';
+  margin-left: 12px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+#view-menu .view-sub-toggle[aria-expanded="true"]::after {
+  content: '▾';
+}
+
+#view-menu .view-sub {
+  padding-left: 10px;
+}
+
+#view-menu .view-sub[hidden] {
+  display: none;
+}
+
 @keyframes view-menu-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: none; }
@@ -2654,7 +2733,8 @@ body.layout-dragging #buddy-panel {
     opacity: 0.65;
 }
 
-.deleted .btn-quote {
+.deleted .btn-quote,
+.deleted .btn-react {
     display: none;
 }
 

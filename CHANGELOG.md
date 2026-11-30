@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Desktop UI polish: reaction spacing, emoji picker, popout titlebars, and nested Settings menu** (`src/application/styles.css`, `src/application/desktop-controls.css`, `src/application/reactions-ui.js`, `src/application/window-frame.mjs`, `src/application/window-frame.js`, `src/application/popout-frame.css`, `src/application/main.js`, `src/application/index.html`, `src/application/layout.js`, popout windows/preloads):
+  - Floated `.btn-react` above `.bubble-text` like `.btn-quote` so message bubbles no longer have extra blank space above text.
+  - Replaced the Windows 10 tofu emoji (`🫡`) and upgraded the emoji picker with search and 7 categorized Unicode 6.0–12.0 tabs.
+  - Added the custom frameless titlebar (`desktopFrame` / `window-frame.css` / `popout-frame.css`) to Daily Wordle, Friends, Friend Chat, and Voice Monitor popout windows.
+  - Nested Settings menu (`#view-menu`) into 5 collapsible category submenus (`Layout`, `Chat & status`, `Sound & voice`, `System & network`, `Help`) with `ArrowRight`/`ArrowLeft` keyboard support.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/reactions.test.mjs test/settings-menu.test.mjs test/window-frame.test.mjs test/wordle-popout.test.mjs test/friends-popout.test.mjs test/preload-bridge.test.mjs test/renderer-panels.test.mjs test/login-menu.test.mjs` (`54` pass, `0` fail); `node --test test/friend-chat-layout.test.mjs` (`1` pass); `npm test` (`1589` pass, `0` fail, `18` skipped); one Electron app start with fresh `--profile` and fake `APPDATA` (`0` errors).
 - **Soundboard sidebar layout fix** (`src/application/voice-panel.css`, `test/soundboard.test.mjs`):
   - Wrapped `#soundboard-panel .sb-head` controls, clipped overflow on `#soundboard-panel`, and constrained `#soundboard-list` grid columns with `minmax(min(110px, 100%), 1fr)` so the `Close` button and clip rows stay inside narrow sidebars.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs` (`7` pass, `0` fail); `npm test` (`1587` pass, `0` fail, `18` skipped); one Electron app start with fresh `--profile` and fake `APPDATA` (`0` errors).

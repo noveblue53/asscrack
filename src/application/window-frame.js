@@ -1,8 +1,11 @@
 (() => {
     const api = window.desktopFrame;
+    if (!api) return;
     const root = document.documentElement;
     const buttons = document.getElementById('window-controls');
+    const minBtn = document.getElementById('window-minimize');
     const max = document.getElementById('window-maximize');
+    const closeBtn = document.getElementById('window-close');
     const choice = document.getElementById('view-system-buttons');
     let current;
     let saving = false;
@@ -15,17 +18,21 @@
     function show(state) {
         current = state;
         root.dataset.frame = state.mode;
-        buttons.hidden = state.mode !== 'glass';
-        const name = state.maximized ? 'Restore window' : 'Maximize window';
-        max.dataset.maximized = String(state.maximized);
-        max.setAttribute('aria-label', name);
-        max.title = name;
-        choice.hidden = !state.canChooseSystemButtons;
-        choice.setAttribute('aria-checked', String(state.systemButtons));
+        if (buttons) buttons.hidden = state.mode !== 'glass';
+        if (max) {
+            const name = state.maximized ? 'Restore window' : 'Maximize window';
+            max.dataset.maximized = String(state.maximized);
+            max.setAttribute('aria-label', name);
+            max.title = name;
+        }
+        if (choice) {
+            choice.hidden = !state.canChooseSystemButtons;
+            choice.setAttribute('aria-checked', String(state.systemButtons));
+        }
     }
-    document.getElementById('window-minimize').addEventListener('click', () => api.minimize());
-    max.addEventListener('click', () => api.toggleMaximize());
-    document.getElementById('window-close').addEventListener('click', () => api.close());
+    minBtn?.addEventListener('click', () => api.minimize());
+    max?.addEventListener('click', () => api.toggleMaximize());
+    closeBtn?.addEventListener('click', () => api.close());
     window.frameControls = {
         async toggleSystemButtons() {
             if (saving || !current?.canChooseSystemButtons) return;

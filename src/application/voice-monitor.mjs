@@ -16,7 +16,7 @@ export function fitVoiceBounds(saved, area) {
     return { x: clamp(x, area.x, area.x + area.width - width), y: clamp(y, area.y, area.y + area.height - height), width, height };
 }
 
-export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen, profile, assets, participating, restoreRoom, warn }) {
+export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen, profile, assets, windowFrame = null, participating, restoreRoom, warn }) {
     const file = path.join(profile, 'voice-window.json');
     // I4: the page comes from the app scheme (app-scheme.mjs).
     const monitorPage = appPage('voice-monitor.html');
@@ -36,12 +36,15 @@ export function attachVoiceMonitor({ room, roomPage, ipc, BrowserWindow, screen,
         try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { /* New profile or invalid saved bounds. */ }
         const hasLocation = coordinate(saved?.x) && coordinate(saved?.y);
         const display = hasLocation ? screen.getDisplayNearestPoint({ x: saved.x, y: saved.y }) : screen.getDisplayMatching(room.getBounds());
+        const wf = typeof windowFrame === 'function' ? windowFrame() : windowFrame;
         const win = new BrowserWindow({
             ...fitVoiceBounds(saved, display.workArea), minWidth: 230, minHeight: 130, title: 'Voice – ASSCRACK',
             alwaysOnTop: true, skipTaskbar: true, maximizable: false, minimizable: false, fullscreenable: false, show: false,
+            ...(wf?.options ?? {}),
             webPreferences: { preload: path.join(assets, 'voice-monitor-preload.cjs'), nodeIntegration: false, sandbox: true, contextIsolation: true }
         });
         lockDesktopNavigation(win.webContents);
+        wf?.attach(win, ipc, monitorPage);
         monitor = win;
         returnToRoom = true;
         ready = false;

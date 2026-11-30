@@ -5,11 +5,21 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Daily Wordle – ASSCRACK</title>
   <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="window-frame.css">
+  <link rel="stylesheet" href="popout-frame.css">
   <link rel="stylesheet" href="wordle.css">
   <link rel="stylesheet" href="wordle-window.css">
   <link rel="stylesheet" href="ui-state.css">
 </head>
 <body>
+  <header id="titlebar">
+    <span id="window-brand">Daily Wordle – ASSCRACK</span>
+    <div id="window-controls" role="group" aria-label="Window controls" hidden>
+      <button type="button" id="window-minimize" aria-label="Minimize window" title="Minimize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-maximize" aria-label="Maximize window" title="Maximize window"><span aria-hidden="true"></span></button>
+      <button type="button" id="window-close" aria-label="Close window" title="Close window"><span aria-hidden="true"></span></button>
+    </div>
+  </header>
   <main id="wordle-dialog" data-mode="window" aria-labelledby="wordle-title">
     <header class="wordle-head">
       <h2 id="wordle-title">Daily Wordle</h2>
@@ -43,6 +53,7 @@
       </aside>
     </div>
   </main>
+  <script src="window-frame.js"></script>
   <script src="friends-window.js"></script>
   <script src="wordle-ui.js"></script>
 </body>
