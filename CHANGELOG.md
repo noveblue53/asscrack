@@ -9,6 +9,13 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile PWA Home Screen installability and persistent Bridge Root CA** (`src/application/mobile-cert.mjs`, `src/application/mobile-bridge.mjs`, `src/mobile/sw.js`, `src/mobile/manifest.json`, `src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/transport.js`, `src/mobile/app.js`, `src/mobile/apple-touch-icon.png`, `src/mobile/icon-192.png`, `src/mobile/icon-512.png`):
+  - Added a persistent ECDSA P-256 Local Bridge Root CA (`ca.json`, `CN=ASSCRACK Mobile Bridge CA`) in `mobile-cert.mjs` that signs leaf server certificates (`cert.json`) across SAN regenerations.
+  - Exposed public `GET /ca.cer` (`application/x-x509-ca-cert`), opaque PNG Home Screen icons (`/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`), and `/sw.js` with `Service-Worker-Allowed: /` in `mobile-bridge.mjs`.
+  - Added minimal service worker `src/mobile/sw.js`, updated `manifest.json` (`id`, `scope`, PNG icons), added Apple web-app meta tags, `#install-modal`, `beforeinstallprompt` / standalone detection, and `extractPairingToken` URL support in `transport.js`.
+  - Added failing-first tests in `test/mobile-cert.test.mjs`, `test/mobile-bridge.test.mjs`, and `test/mobile-client.test.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-cert.test.mjs test/mobile-bridge.test.mjs test/mobile-client.test.mjs test/build-scripts.test.mjs` (`24` pass, `0` fail), `npm test` (`1549` tests: `1531` pass, `18` skipped, `0` fail), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Mobile mirror desktop-parity UI** (`src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `src/mobile/manifest.json`, `src/mobile/logo.svg`, `src/application/mobile-bridge.mjs`):
   - Aligned the mobile browser client with the desktop app's Frutiger Aero glass layout, `.login-card` pairing screen, glossy titlebar, framed chat panel, inline `#channel-select` switcher, and floating `#jump-latest` button.
   - Added all 9 desktop themes (`Aero Classic` default through `Classic mIRC`) and the `CRT scanlines` toggle with miniature theme previews and `localStorage` persistence.

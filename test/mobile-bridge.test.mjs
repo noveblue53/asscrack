@@ -468,3 +468,45 @@ test('mobile bridge: serves GET /logo.svg from staticDir with image/svg+xml', { 
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('mobile bridge: serves /ca.cer, PNG app icons, and /sw.js with Service-Worker-Allowed', { timeout: 5000 }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-pwa-'));
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        })
+    });
+    try {
+        const started = await bridge.start();
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const base = `https://127.0.0.1:${started.port}`;
+
+        const caRes = await httpsReq(`${base}/ca.cer`, { ca: certPem });
+        assert.equal(caRes.status, 200);
+        assert.equal(caRes.headers['content-type'], 'application/x-x509-ca-cert');
+        assert.match(caRes.headers['content-disposition'] || '', /asscrack-bridge-ca\.cer/);
+        const caX509 = new crypto.X509Certificate(caRes.body);
+        assert.equal(caX509.ca, true);
+
+        for (const iconPath of ['/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']) {
+            const res = await httpsReq(`${base}${iconPath}`, { ca: certPem });
+            assert.equal(res.status, 200, `${iconPath} must return 200`);
+            assert.equal(res.headers['content-type'], 'image/png');
+            assert.deepEqual([...res.body.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+        }
+
+        const swRes = await httpsReq(`${base}/sw.js`, { ca: certPem });
+        assert.equal(swRes.status, 200);
+        assert.equal(swRes.headers['content-type'], 'application/javascript; charset=utf-8');
+        assert.equal(swRes.headers['service-worker-allowed'], '/');
+    } finally {
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

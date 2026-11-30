@@ -64,6 +64,11 @@ const themeCloseBtn = byId('theme-close');
 const themeGrid = byId('theme-grid');
 const themeCrtToggle = byId('theme-crt');
 
+const installOpenBtn = byId('install-open-btn');
+const installModal = byId('install-modal');
+const installCloseBtn = byId('install-close');
+const installPromptBtn = byId('install-prompt-btn');
+
 const imageModal = byId('image-modal');
 const imageModalImg = byId('image-modal-img');
 
@@ -720,6 +725,34 @@ themeCrtToggle?.addEventListener('change', () => {
     writeStorage(CRT_KEY, themeCrtToggle.checked);
 });
 
+const isStandalone = window.navigator?.standalone === true || window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+if (installOpenBtn && isStandalone) installOpenBtn.hidden = true;
+
+let deferredInstallPrompt = null;
+window.addEventListener?.('beforeinstallprompt', ev => {
+    ev.preventDefault?.();
+    deferredInstallPrompt = ev;
+    if (installPromptBtn) installPromptBtn.hidden = false;
+});
+installPromptBtn?.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    const ev = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    installPromptBtn.hidden = true;
+    try {
+        await ev.prompt();
+        await ev.userChoice;
+    } catch {
+        // Ignore cancelled or failed install prompt.
+    }
+});
+installOpenBtn?.addEventListener('click', () => {
+    roomsDrawer.hidden = true;
+    if (installModal) installModal.hidden = false;
+});
+installCloseBtn?.addEventListener('click', () => { if (installModal) installModal.hidden = true; });
+installModal?.addEventListener('click', ev => { if (ev.target === installModal) installModal.hidden = true; });
+
 whisperClear.addEventListener('click', () => {
     state.whisperTarget = null;
     renderWhisperBar();
@@ -753,6 +786,8 @@ document.addEventListener('keydown', ev => {
         imageModalImg.src = '';
     } else if (themeModal && !themeModal.hidden) {
         themeModal.hidden = true;
+    } else if (installModal && !installModal.hidden) {
+        installModal.hidden = true;
     } else if (!roomsDrawer.hidden) {
         roomsDrawer.hidden = true;
     } else if (!membersDrawer.hidden) {
@@ -763,6 +798,11 @@ document.addEventListener('keydown', ev => {
 initThemes();
 
 async function boot() {
+    try {
+        window.navigator?.serviceWorker?.register?.('/sw.js')?.catch?.(() => {});
+    } catch {
+        // Service worker registration is optional.
+    }
     const params = new URLSearchParams(window.location.search);
     const token = params.get('t');
     if (token) {

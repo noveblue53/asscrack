@@ -130,7 +130,7 @@ test('transport: es.onerror checks getSession and stops reconnecting on 401', as
     }
 });
 
-function loadMobileApp({ fetchImpl, storage = {} } = {}) {
+function loadMobileApp({ fetchImpl, storage = {}, standalone = false } = {}) {
     const { document, window, Event } = createDom([
         { id: 'theme-color-meta', tag: 'meta' },
         { id: 'pair-screen', children: [
@@ -164,6 +164,7 @@ function loadMobileApp({ fetchImpl, storage = {} } = {}) {
                 { id: 'rooms-list', tag: 'ul' },
                 { id: 'channels-section', hidden: true, children: [{ id: 'channels-list', tag: 'ul' }] },
                 { id: 'theme-open-btn', tag: 'button', children: [{ id: 'theme-current-label', tag: 'span' }] },
+                { id: 'install-open-btn', tag: 'button' },
                 { id: 'leave-room-btn', tag: 'button', hidden: true },
                 { id: 'logout-btn', tag: 'button' }
             ] },
@@ -178,6 +179,11 @@ function loadMobileApp({ fetchImpl, storage = {} } = {}) {
                 { id: 'theme-grid' },
                 { id: 'theme-crt', tag: 'input' }
             ] },
+            { id: 'install-modal', hidden: true, children: [
+                { id: 'install-close', tag: 'button' },
+                { id: 'install-prompt-btn', tag: 'button', hidden: true },
+                { id: 'install-cert-link', tag: 'a' }
+            ] },
             { id: 'image-modal', hidden: true, children: [{ id: 'image-modal-img', tag: 'img' }] }
         ] }
     ]);
@@ -190,6 +196,13 @@ function loadMobileApp({ fetchImpl, storage = {} } = {}) {
     };
     window.location = { search: '' };
     window.history = { replaceState() {} };
+    window.navigator = { standalone };
+    window.dispatchEvent = ev => {
+        ev.target ??= window;
+        window._fire(ev, true);
+        window._fire(ev, false);
+        return !ev.defaultPrevented;
+    };
     window.window = window;
     window.document = document;
 
@@ -590,5 +603,61 @@ test('mobile app: desktop themes, CRT toggle, message grouping, buddy list, chan
         assert.equal(listEl.scrollTop, listEl.scrollHeight);
     } finally {
         app.mocks.restore();
+    }
+});
+
+test('mobile PWA: extracts pairing URL token, opens/closes install modal, wires beforeinstallprompt, and hides button in standalone', { timeout: 5000 }, async () => {
+    const pairBodies = [];
+    const mocks = installMockGlobals({
+        fetchImpl: async (url, opts) => {
+            if (url === '/api/pair') {
+                pairBodies.push(JSON.parse(opts.body));
+                return { ok: true, status: 200, json: async () => ({ ok: true }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+    });
+    try {
+        const transport = createBridgeTransport();
+        await transport.pair('https://192.168.1.5:41234/pair?t=tok123', 'iPhone');
+        assert.deepEqual(pairBodies, [{ token: 'tok123', label: 'iPhone' }]);
+    } finally {
+        mocks.restore();
+    }
+
+    const app = loadMobileApp({ standalone: false });
+    try {
+        await flush();
+        assert.equal(app.el('install-open-btn').hidden, false);
+        assert.equal(app.el('install-modal').hidden, true);
+
+        app.el('install-open-btn').click();
+        assert.equal(app.el('install-modal').hidden, false);
+
+        const esc = new app.Event('keydown');
+        esc.key = 'Escape';
+        app.document.dispatchEvent(esc);
+        assert.equal(app.el('install-modal').hidden, true);
+
+        let promptCalled = false;
+        const bip = new app.Event('beforeinstallprompt');
+        bip.prompt = async () => { promptCalled = true; };
+        bip.userChoice = Promise.resolve({ outcome: 'accepted' });
+        app.window.dispatchEvent(bip);
+
+        assert.equal(app.el('install-prompt-btn').hidden, false);
+        app.el('install-prompt-btn').click();
+        await flush();
+        assert.equal(promptCalled, true);
+    } finally {
+        app.mocks.restore();
+    }
+
+    const standaloneApp = loadMobileApp({ standalone: true });
+    try {
+        await flush();
+        assert.equal(standaloneApp.el('install-open-btn').hidden, true);
+    } finally {
+        standaloneApp.mocks.restore();
     }
 });

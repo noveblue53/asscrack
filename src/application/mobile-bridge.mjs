@@ -1,5 +1,6 @@
 // Direct desktop-hosted HTTPS bridge for the Phase 1 Mobile Browser Client.
 // Uses node:https with a persistent self-signed X.509 cert, SSE for live push, and fetch POST for actions.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
@@ -22,7 +23,11 @@ const STATIC_FILES = new Map([
     ['/transport.js', { file: 'transport.js', mime: 'application/javascript; charset=utf-8', html: false }],
     ['/app.js', { file: 'app.js', mime: 'application/javascript; charset=utf-8', html: false }],
     ['/manifest.json', { file: 'manifest.json', mime: 'application/manifest+json; charset=utf-8', html: false }],
-    ['/logo.svg', { file: 'logo.svg', mime: 'image/svg+xml', html: false }]
+    ['/logo.svg', { file: 'logo.svg', mime: 'image/svg+xml', html: false }],
+    ['/apple-touch-icon.png', { file: 'apple-touch-icon.png', mime: 'image/png', html: false }],
+    ['/icon-192.png', { file: 'icon-192.png', mime: 'image/png', html: false }],
+    ['/icon-512.png', { file: 'icon-512.png', mime: 'image/png', html: false }],
+    ['/sw.js', { file: 'sw.js', mime: 'application/javascript; charset=utf-8', html: false, sw: true }]
 ]);
 
 const BASE_HEADERS = {
@@ -164,6 +169,7 @@ export function createMobileBridge({
     let starting = null;
     let stopping = false;
     let startGen = 0;
+    let caCertPem = null;
 
     function clientIp(req) {
         return req.socket?.remoteAddress || 'unknown';
@@ -280,6 +286,7 @@ export function createMobileBridge({
                 const sans = ['127.0.0.1', '::1', 'localhost', lanIp || '127.0.0.1', externalIp];
                 if (cfg.manualHost) sans.push(cfg.manualHost);
                 const updatedCert = ensureMobileCert(dir, { sans });
+                if (!isStale()) caCertPem = updatedCert.caCertPem || caCertPem;
                 if (!updatedCert.reused && !isStale()) {
                     server.setSecureContext({ cert: updatedCert.certPem, key: updatedCert.keyPem });
                 }
@@ -335,11 +342,29 @@ export function createMobileBridge({
                     'Content-Length': String(content.length)
                 };
                 if (spec.html) headers['Content-Security-Policy'] = HTML_CSP;
+                if (spec.sw) headers['Service-Worker-Allowed'] = '/';
                 res.writeHead(200, headers);
                 res.end(content);
             } catch {
                 sendJson(res, 404, { error: 'Not found' });
             }
+            return;
+        }
+
+        // Public Bridge Root CA download (public certificate only, never private key)
+        if (method === 'GET' && pathname === '/ca.cer') {
+            if (!caCertPem) {
+                sendJson(res, 404, { error: 'Not found' });
+                return;
+            }
+            const der = new crypto.X509Certificate(caCertPem).raw;
+            res.writeHead(200, {
+                ...BASE_HEADERS,
+                'Content-Type': 'application/x-x509-ca-cert',
+                'Content-Disposition': 'attachment; filename="asscrack-bridge-ca.cer"',
+                'Content-Length': String(der.length)
+            });
+            res.end(der);
             return;
         }
 
@@ -593,6 +618,7 @@ export function createMobileBridge({
             const sans = ['127.0.0.1', '::1', 'localhost', lanIp];
             if (cfg.manualHost) sans.push(cfg.manualHost);
             const cert = ensureMobileCert(dir, { sans });
+            caCertPem = cert.caCertPem || null;
 
             const srv = https.createServer({ cert: cert.certPem, key: cert.keyPem }, (req, res) => {
                 void handleRequest(req, res).catch(err => {

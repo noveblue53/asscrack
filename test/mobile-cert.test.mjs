@@ -57,3 +57,28 @@ test('ensureMobileCert persists and reuses cert unless SANs change or cert nears
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('ensureMobileCert persists Bridge Root CA and signs leaf certs across SAN changes', { timeout: 5000 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-ca-'));
+    try {
+        const first = ensureMobileCert(dir, { sans: ['192.168.1.50'] });
+        assert.equal(typeof first.caCertPem, 'string');
+        assert.equal(fs.existsSync(path.join(dir, 'ca.json')), true);
+
+        const ca = new crypto.X509Certificate(first.caCertPem);
+        assert.equal(ca.ca, true);
+        assert.match(ca.subject, /CN=ASSCRACK Mobile Bridge CA/);
+
+        const leaf = new crypto.X509Certificate(first.certPem);
+        assert.equal(leaf.ca, false);
+        assert.equal(leaf.verify(crypto.createPublicKey(first.caCertPem)), true);
+
+        const second = ensureMobileCert(dir, { sans: ['192.168.1.50', '198.51.100.9'] });
+        assert.equal(second.reused, false);
+        assert.equal(second.caCertPem, first.caCertPem);
+        const leaf2 = new crypto.X509Certificate(second.certPem);
+        assert.equal(leaf2.verify(crypto.createPublicKey(second.caCertPem)), true);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

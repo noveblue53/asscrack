@@ -1244,3 +1244,44 @@ select:focus-visible {
   max-height: 100%;
   border-radius: 8px;
 }
+
+/* ---- Install / Add to Home Screen modal ---- */
+
+.install-dialog {
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 24px);
+  background: var(--surface-raised);
+  border-color: var(--line);
+}
+
+.install-dialog-body {
+  padding: 14px;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+}
+
+.install-dialog-body h3 {
+  margin: 4px 0 0;
+  font: 700 13px var(--font-small);
+  color: var(--ink);
+}
+
+.install-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font: 13px/1.45 var(--font-small);
+  color: var(--ink);
+}
+
+.btn-link {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 700;
+}
