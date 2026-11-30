@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Collapsed transcript connection notes** (`src/application/transcript-notes.js`, `src/application/transcript-notes.css`, `test/transcript-notes.test.mjs`):
+  - Collapsed consecutive runs of 3 or more `presence`/`link` notes (join, leave, reconnect, connection lost) into a single expandable summary pill (`▸ N connection updates · HH:MM–HH:MM`) while keeping 1–2 notes, day dividers, and chat messages separate.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/transcript-notes.test.mjs test/presence-lines.test.mjs test/room-link-window.test.mjs` and `npm test`; live Electron check via CDP.
+
 ## 1.0.15 (2026-11-30): Desktop UI simplification, polish, soundboard fix, and mobile message indicator
 
 Release 1.0.15 is the fifteenth update of 1.0.0.

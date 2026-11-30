@@ -55,3 +55,41 @@ body.compact-transcript #messages > li.note .time { margin-left: 0; }
 #statusbar[data-link="connecting"] #status:empty::before { content: 'Connecting…'; }
 #statusbar[data-link="reconnecting"] #status:empty::before { content: 'Reconnecting…'; }
 #statusbar[data-link="reconnected"] #status:empty::before { content: 'Reconnected'; }
+
+/* Folded runs of 3+ presence/link notes and their expand/collapse pill. */
+#messages > li.note.note-folded,
+body.compact-transcript #messages > li.note.note-folded {
+  display: none;
+}
+
+#messages > li.note-group-toggle {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: none;
+  margin: 3px 10px;
+  animation: none;
+}
+
+body.compact-transcript #messages > li.note-group-toggle {
+  align-items: flex-start;
+  justify-content: flex-start;
+  margin: 2px 4px;
+}
+
+#messages > li.note-group-toggle .note-group-btn {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 11px;
+  font: 600 11px var(--font-small);
+  color: var(--ink-soft, #5b7a99);
+  background: transparent;
+  border: 1px solid var(--line-soft, #c8d8e6);
+  box-shadow: none;
+}
+
+#messages > li.note-group-toggle .note-group-btn:hover {
+  color: var(--ink);
+  border-color: var(--line);
+}

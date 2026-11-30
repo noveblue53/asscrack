@@ -266,3 +266,82 @@ test('day labels: the DOM part writes the labels again after the local day chang
     intervals[0]();
     assert.equal(label(), 'Yesterday');
 });
+
+function loadNotesDom(now = day(21, 21, 0)) {
+    const { document, window } = createDom([{ id: 'messages', tag: 'ul' }]);
+    class FakeDate extends Date {
+        constructor(...args) { if (args.length) super(...args); else super(now); }
+        static now() { return now; }
+    }
+    const context = { window, document, Date: FakeDate, setInterval() {}, clearInterval() {} };
+    window.document = document;
+    vm.createContext(context);
+    vm.runInContext(source, context, { filename: 'transcript-notes.js' });
+    return { document, window, notesDom: window.transcriptNotes, list: document.getElementById('messages') };
+}
+
+test('presence collapsing: 1 or 2 consecutive notes stay visible, 3+ collapse with time range', () => {
+    const { notesDom, list } = loadNotesDom();
+    const n1 = notesDom.append('presence', 'laptop joined the room.', day(21, 21, 4), 'general', 'n1');
+    const n2 = notesDom.append('presence', 'laptop left the room.', day(21, 21, 6), 'general', 'n2');
+    assert.equal(list.querySelector('.note-group-toggle'), null);
+    assert.equal(n1.classList.contains('note-folded'), false);
+    assert.equal(n2.classList.contains('note-folded'), false);
+
+    const n3 = notesDom.append('link', 'Connection lost.', day(21, 21, 8), 'general', 'n3');
+    const n4 = notesDom.append('presence', 'laptop reconnected.', day(21, 21, 10), 'general', 'n4');
+    const toggle = list.querySelector('.note-group-toggle');
+    assert.ok(toggle, 'toggle row created for 3+ notes');
+    assert.equal(toggle.classList.contains('note'), false, 'toggle does not carry .note');
+    const btn = toggle.querySelector('.note-group-btn');
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(btn.textContent, '▸ 4 connection updates · 21:04–21:10');
+    for (const n of [n1, n2, n3, n4]) assert.equal(n.classList.contains('note-folded'), true);
+
+    btn.click();
+    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(btn.textContent, '▾ Hide 4 connection updates');
+    for (const n of [n1, n2, n3, n4]) assert.equal(n.classList.contains('note-folded'), false);
+
+    // Appending while expanded keeps the run expanded and updates the count.
+    const n5 = notesDom.append('presence', 'laptop left the room.', day(21, 21, 12), 'general', 'n5');
+    assert.equal(btn.textContent, '▾ Hide 5 connection updates');
+    assert.equal(n5.classList.contains('note-folded'), false);
+
+    btn.click();
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(btn.textContent, '▸ 5 connection updates · 21:04–21:12');
+    assert.equal(n5.classList.contains('note-folded'), true);
+
+    // Removing notes below 3 unfolds the remaining notes and removes the toggle.
+    notesDom.remove(n5);
+    notesDom.remove(n4);
+    notesDom.remove(n3);
+    assert.equal(list.querySelector('.note-group-toggle'), null);
+    assert.equal(n1.classList.contains('note-folded'), false);
+    assert.equal(n2.classList.contains('note-folded'), false);
+});
+
+test('presence collapsing: restore collapses runs per day and respects chat messages', () => {
+    const { document, notesDom, list } = loadNotesDom(day(26, 12, 0));
+    const msg = document.createElement('li');
+    msg.dataset.id = 'm1';
+    msg.dataset.time = String(day(25, 22, 20));
+    list.appendChild(msg);
+    notesDom.placed(list, msg);
+
+    const restored = notesDom.restore([
+        { id: 'a1', kind: 'presence', text: 'laptop joined.', time: day(25, 21, 56) },
+        { id: 'a2', kind: 'presence', text: 'laptop left.', time: day(25, 21, 58) },
+        { id: 'a3', kind: 'presence', text: 'laptop reconnected.', time: day(25, 22, 5) },
+        { id: 'b1', kind: 'presence', text: 'laptop joined.', time: day(26, 0, 11) },
+        { id: 'b2', kind: 'presence', text: 'laptop lost.', time: day(26, 0, 16) },
+        { id: 'b3', kind: 'presence', text: 'laptop joined.', time: day(26, 0, 36) }
+    ]);
+    assert.equal(restored, 6);
+    const toggles = list.querySelectorAll('.note-group-btn');
+    assert.equal(toggles.length, 2);
+    assert.equal(toggles[0].textContent, '▸ 3 connection updates · 21:56–22:05');
+    assert.equal(toggles[1].textContent, '▸ 3 connection updates · 00:11–00:36');
+    assert.equal(list.querySelectorAll('.note.note-folded').length, 6);
+});
