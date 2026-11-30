@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Spotify playlist/album import, inline 5-result YouTube search picker, and DJ shuffle/loop controls** (`src/network/music.mjs`, `src/application/music-source.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-core.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-source.test.mjs`, `test/music-core.test.mjs`):
+  - Added Spotify `playlist` and `album` URL/URI parsing (`spotifyList`) in `music.mjs` and `parseSpotifyListHtml` / `resolveSpotifyList` in `music-source.mjs`, capping imports at 50 tracks (`MUSIC_LIMITS.playlist`), resolving tracks in batches of 4 via YouTube search, and queuing validated video ID batches (`videos` in `music.mjs` and `describe({ videos })`).
+  - Added `searchCandidates` (top 5 non-live matches), `asscrack:music-search` IPC, `musicSearch` preload bridge, and `#music-search-results` inline picker in `#music-queue-panel` so plaintext searches show 5 clickable YouTube matches.
+  - Added DJ-only `shuffle` (Fisher-Yates on `queue`, leaving `now` untouched) and `setLoop` (`off` / `track`, repeating on natural `end` only) in `music.mjs`, wired through `music-ipc.mjs`, `preload.cjs`, `music-ui.js`, `music.css`, `index.html`, and `music-window.html`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/music.test.mjs test/music-source.test.mjs test/music-core.test.mjs test/music-viz.test.mjs test/preload-bridge.test.mjs` (`73` pass, `0` fail).
+
 - **Safe chat text formatting** (`src/application/chat-links.js`, `src/application/renderer.js`, `src/application/styles.css`, `test/chat-links.test.mjs`):
   - Added `parseFormatting` in `chatLinksCore` and DOM rendering in `chatLinks.apply` for `**bold**`, `*italic*`, `` `inline code` ``, fenced ```` ```code blocks``` ````, and `||spoilers||` using DOM nodes and `textContent` only (no `innerHTML`).
   - Preserved literal text inside code spans and fenced code blocks without formatting or linkifying URLs, and masked `||spoiler||` spans until clicked (preventing accidental link clicks on unrevealed spoilers).

@@ -93,14 +93,19 @@ test('input parser: YouTube links, Spotify track links, rejected URLs, and plain
     assert.deepEqual(parseMusicInput(`https://open.spotify.com/intl-en/track/${SP}`), { spotify: SP })
     assert.deepEqual(parseMusicInput(`play.spotify.com/track/${SP}`), { spotify: SP })
     assert.deepEqual(parseMusicInput(`spotify:track:${SP}`), { spotify: SP })
+    // Spotify playlist and album links and URIs.
+    assert.deepEqual(parseMusicInput(`https://open.spotify.com/playlist/${SP}?si=xyz`), { spotifyList: { type: 'playlist', id: SP } })
+    assert.deepEqual(parseMusicInput(`https://open.spotify.com/intl-fr/album/${SP}`), { spotifyList: { type: 'album', id: SP } })
+    assert.deepEqual(parseMusicInput(`spotify:playlist:${SP}`), { spotifyList: { type: 'playlist', id: SP } })
+    assert.deepEqual(parseMusicInput(`spotify:album:${SP}`), { spotifyList: { type: 'album', id: SP } })
+    assert.deepEqual(parseMusicInput('https://open.spotify.com/playlist/short'), { error: 'link' })
+    assert.deepEqual(parseMusicInput('spotify:album:short'), { error: 'link' })
     // Unsupported Spotify types.
     for (const bad of [
-        `https://open.spotify.com/playlist/${SP}`,
-        `https://open.spotify.com/album/${SP}`,
         `https://open.spotify.com/artist/${SP}`,
         `https://open.spotify.com/episode/${SP}`,
-        `spotify:playlist:${SP}`,
-        `spotify:album:${SP}`
+        `https://open.spotify.com/show/${SP}`,
+        `spotify:artist:${SP}`
     ]) assert.deepEqual(parseMusicInput(bad), { error: 'spotify' }, bad)
     // Bad Spotify track ID or rejected third-party URLs.
     assert.deepEqual(parseMusicInput('https://open.spotify.com/track/short'), { error: 'link' })
@@ -342,4 +347,55 @@ test('journal hook: the DJ reports the end, a skip (also of a member), an error 
     assert.deepEqual(h.tracks.map(({ at, source, reason }) => [at, source, reason]),
         [['pA', 'file', 'end'], ['pA', 'file', 'skip'], ['pA', 'file', 'error'], ['pA', 'youtube', 'stop']])
     assert.ok(h.tracks.every(t => Object.keys(t).sort().join() === 'at,reason,source'), 'no title in the hook')
+})
+
+test('DJ-only shuffle and loop: shuffle reorders queue without changing now; loop repeats ended track until off or skipped', async () => {
+    const h = harness(['pA', 'pB'])
+    h.m('pA').addLocal([
+        { title: 'one', local: 'k1' },
+        { title: 'two', local: 'k2' },
+        { title: 'three', local: 'k3' },
+        { title: 'four', local: 'k4' }
+    ])
+    await h.flush()
+    const firstId = h.m('pA').state().now.id
+    assert.equal(h.m('pA').state().loop, 'off')
+    assert.equal(h.m('pB').state().loop, 'off')
+    // Non-DJ cannot shuffle or toggle loop.
+    assert.throws(() => h.m('pB').shuffle(), /Only the DJ/)
+    assert.throws(() => h.m('pB').setLoop('track'), /Only the DJ/)
+    // Deterministic Fisher-Yates shuffle (always pick index 0) rotates queue, keeps now.
+    h.m('pA').shuffle(() => 0)
+    await h.flush()
+    assert.equal(h.m('pA').state().now.id, firstId, 'now is untouched by shuffle')
+    assert.deepEqual(h.m('pA').state().queue.map(x => x.title), ['three', 'four', 'two'])
+    assert.deepEqual(h.m('pB').state().queue.map(x => x.title), ['three', 'four', 'two'])
+    // Loop track: ended() restarts the same track; skip() advances to next.
+    h.m('pA').setLoop('track')
+    await h.flush()
+    assert.equal(h.m('pA').state().loop, 'track')
+    assert.equal(h.m('pB').state().loop, 'track')
+    h.m('pA').progress(firstId, 42)
+    h.m('pA').ended(firstId)
+    await h.flush()
+    assert.equal(h.m('pA').state().now.id, firstId, 'ended track repeats when loop is track')
+    assert.equal(h.m('pA').state().pos, 0, 'looped track restarts at 0')
+    h.m('pA').skip()
+    await h.flush()
+    assert.equal(h.m('pA').state().now.title, 'three', 'skip advances even when loop is track')
+    h.m('pA').setLoop('off')
+    await h.flush()
+    assert.equal(h.m('pB').state().loop, 'off')
+})
+
+test('add videos batch: accepts up to 50 validated video IDs from peer and DJ', async () => {
+    const h = harness(['pA', 'pB'])
+    const batch = Array.from({ length: 60 }, (_, i) => `v${String(i).padStart(10, '0')}`)
+    await h.m('pA').add({ video: V1 })
+    await h.flush()
+    // Non-DJ sends a batch of 50 videos in one add line (not rejected by addsPerPeer: 20).
+    assert.deepEqual(await h.m('pB').add({ videos: batch.slice(0, 50) }), { ok: true, sent: true })
+    await h.flush()
+    assert.equal(h.m('pA').state().queue.length, 50)
+    await assert.rejects(() => h.m('pB').add({ videos: ['bad'] }), /Not a YouTube link/)
 })

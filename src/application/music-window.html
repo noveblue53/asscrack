@@ -36,6 +36,8 @@
       <button id="music-listen" type="button" aria-pressed="false" hidden>Tune in</button>
       <button id="music-pause" type="button" aria-pressed="false" hidden>Pause</button>
       <button id="music-skip" type="button" hidden>Skip</button>
+      <button id="music-shuffle" type="button" hidden>Shuffle</button>
+      <button id="music-loop" type="button" aria-pressed="false" hidden>Loop</button>
       <button id="music-stop" type="button" hidden>Stop</button>
       <label class="music-volume"><span class="music-volume-label">Volume</span> <input id="music-volume" type="range" min="0" max="100" step="1" value="60" aria-label="Volume"></label>
       <label class="music-duck" title="Lower the music while someone talks"><input id="music-ducking" type="checkbox" checked> Duck</label>
@@ -51,6 +53,7 @@
         <input id="music-link" type="text" placeholder="YouTube, Spotify, or search" aria-label="YouTube, Spotify, or search" maxlength="2048" autocomplete="off" spellcheck="false">
         <button type="submit">Add</button>
       </form>
+      <ul id="music-search-results" aria-label="Search results" hidden></ul>
       <div class="music-local">
         <button id="music-files" type="button">Add files</button>
         <button id="music-folder" type="button">Music folder</button>
