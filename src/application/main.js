@@ -39,6 +39,7 @@ import { initialHostFields, resolveRoomHostPlan, saveHostFields } from './room-h
 import { createSavedRooms, makeProtector } from './saved-rooms.mjs';
 import { roomFingerprint } from './room-archive.mjs';
 import * as voiceSettings from './voice-settings.mjs';
+import { ALLOWED_AUDIO_EXTENSIONS, MAX_CLIP_BYTES, createSoundboard } from './soundboard.mjs';
 import { listeningRoomTag, listeningStore } from './listening-store.mjs';
 import { wordleStore } from './wordle-store.mjs';
 import { attachWordlePopout } from './wordle-popout.mjs';
@@ -543,6 +544,7 @@ let quitting = false;
 let roomName = null;
 let roomUserName = '';
 let inVoice = false;
+let voiceMuted = false;
 // Gap A7: the running Leave room (a promise), or null.
 let leaving = null;
 const closePreference = path.join(app.getPath('userData'), 'close-to-idle.json');
@@ -2279,12 +2281,58 @@ handleRoomIpc('asscrack:set-voice', (_event, state) => {
     if (idlePeer && state?.inVoice === true) throw new Error('You left voice.');
     const result = node.setVoice(state ?? {});
     inVoice = state?.inVoice === true;
+    voiceMuted = inVoice && state?.muted === true;
     journal('voice-state', { in: inVoice, muted: state?.muted === true, deafened: state?.deafened === true,
         host: node.host()?.peerId === node.peerId });
     updatePttHook(() => pttHook.setInVoice(inVoice));
     autoStatus.voice();
     mobileBridge?.broadcast('guard-changed', mobileRoomSwitchGuard());
     return result;
+});
+
+const soundboard = createSoundboard();
+const soundboardBytes = new Map();
+handleRoomIpc('asscrack:soundboard-list', () => soundboard.list());
+handleRoomIpc('asscrack:soundboard-pick', async event => {
+    const win = (event?.sender && BrowserWindow.fromWebContents(event.sender)) || mainWindow;
+    const extensions = ALLOWED_AUDIO_EXTENSIONS.map(ext => ext.slice(1));
+    const options = {
+        title: 'Add soundboard clip',
+        properties: ['openFile'],
+        filters: [{ name: 'Audio', extensions }]
+    };
+    const result = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: 'canceled' };
+    const checked = chosenFile(result.filePaths[0]);
+    const ext = path.extname(checked).toLowerCase();
+    if (!ALLOWED_AUDIO_EXTENSIONS.includes(ext)) return { ok: false, error: 'format' };
+    const stat = statSync(checked);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_CLIP_BYTES) return { ok: false, error: 'size' };
+    const bytes = readFileSync(checked);
+    const added = soundboard.addClip({
+        name: path.basename(checked, ext),
+        path: checked,
+        size: stat.size
+    });
+    if (!added.ok) return added;
+    soundboardBytes.set(added.clip.id, new Uint8Array(bytes));
+    return { ok: true, clip: added.clip, bytes: soundboardBytes.get(added.clip.id) };
+});
+handleRoomIpc('asscrack:soundboard-duration', (_event, id, durationMs) => {
+    const res = soundboard.setClipDuration(String(id ?? ''), Number(durationMs));
+    if (!res.ok) soundboardBytes.delete(String(id ?? ''));
+    return res;
+});
+handleRoomIpc('asscrack:soundboard-remove', (_event, id) => {
+    const key = String(id ?? '');
+    soundboardBytes.delete(key);
+    return soundboard.removeClip(key);
+});
+handleRoomIpc('asscrack:soundboard-play', (_event, id) => {
+    const key = String(id ?? '');
+    const res = soundboard.trigger(key, { inVoice, muted: voiceMuted });
+    if (!res.ok) return res;
+    return { ok: true, clip: res.clip, bytes: soundboardBytes.get(key) ?? null };
 });
 
 // G4: the listening choice of each person, per room, in the profile. The key is the device ID of the room membership.

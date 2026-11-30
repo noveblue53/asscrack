@@ -65,6 +65,7 @@
     let sourceNode = null;
     let localAnalyser = null;
     let localAnalyserBuf = null;
+    const soundboardSources = new Set();
     const localWave = new Float32Array(METER_POINTS);
     let localWaveAt = 0;
     let encoder = null;
@@ -683,7 +684,16 @@
         playbackNode = null;
     }
 
+    function stopSoundboard() {
+        for (const src of soundboardSources) {
+            try { src.stop(); } catch { /* already stopped */ }
+            try { src.disconnect(); } catch { /* already disconnected */ }
+        }
+        soundboardSources.clear();
+    }
+
     function stopAudio() {
+        stopSoundboard();
         stopPlayback();
         closeCapture();
         dropRnnoiseNode();
@@ -865,6 +875,7 @@
             previewWanted = false;
             transmitting = false;
             gate.reset();
+            stopSoundboard();
             stopPlayback();
             closeCapture();
             changed();
@@ -890,7 +901,10 @@
             muted = muted_ === true;
             if (!muted) deafened = false;
             applyTrack();
-            if (muted) transmitting = false;
+            if (muted) {
+                transmitting = false;
+                stopSoundboard();
+            }
             void sendState();
             changed();
         },
@@ -901,6 +915,7 @@
             if (next) {
                 mutedBeforeDeafen = muted;
                 muted = true;
+                stopSoundboard();
             } else {
                 muted = mutedBeforeDeafen;
             }
@@ -1009,6 +1024,48 @@
         },
         onChange(callback) {
             if (typeof callback === 'function') listeners.push(callback);
+        },
+        async probeSoundboardDuration(bytes) {
+            const buf = bytes instanceof ArrayBuffer
+                ? bytes.slice(0)
+                : bytes?.buffer?.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            if (!buf) return null;
+            const decoderCtx = context || (typeof OfflineAudioContext === 'function'
+                ? new OfflineAudioContext(1, 1, SAMPLE_RATE) : null);
+            if (!decoderCtx || typeof decoderCtx.decodeAudioData !== 'function') return null;
+            const audioBuffer = await decoderCtx.decodeAudioData(buf);
+            return Math.round(audioBuffer.duration * 1000);
+        },
+        async playSoundboardClip(bytes) {
+            if (!inVoice) return { ok: false, error: 'not-in-voice' };
+            if (muted) return { ok: false, error: 'muted' };
+            if (!context || !captureNode) return { ok: false, error: 'no-audio' };
+            const buf = bytes instanceof ArrayBuffer
+                ? bytes.slice(0)
+                : bytes?.buffer?.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            if (!buf) return { ok: false, error: 'invalid' };
+            const audioBuffer = await context.decodeAudioData(buf);
+            const durationMs = Math.round(audioBuffer.duration * 1000);
+            if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > 5000) {
+                return { ok: false, error: 'duration', durationMs };
+            }
+            if (!inVoice || muted || !context || !captureNode) {
+                return { ok: false, error: !inVoice ? 'not-in-voice' : muted ? 'muted' : 'no-audio' };
+            }
+            if (context.state === 'suspended') await context.resume();
+            const src = context.createBufferSource();
+            src.buffer = audioBuffer;
+            src.connect(captureNode);
+            if (localAnalyser) {
+                try { src.connect(localAnalyser); } catch { /* already connected */ }
+            }
+            soundboardSources.add(src);
+            src.onended = () => {
+                soundboardSources.delete(src);
+                try { src.disconnect(); } catch { /* already disconnected */ }
+            };
+            src.start();
+            return { ok: true, durationMs };
         },
         // State for tests and step 5.
         state() {
