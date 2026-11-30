@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Collapsed consecutive presence and link note runs** (`src/application/transcript-notes.js`, `src/application/transcript-notes.css`, `test/transcript-notes.test.mjs`):
+  - Added `window.noteGroupsCore` (`COLLAPSE_MIN = 3`, `isEventNote`, `isGroupRow`, `syncGroups`, `toggleGroup`) to collapse contiguous runs of 3 or more `presence` / `link` notes within each day into a single expandable summary row (`Show` / `Hide` button with event count and time range) while keeping day headers visible and preserving state across appends, splits, removals, and `restore(notes)`.
+  - Updated `transcript-notes.css` so `[hidden]` hides collapsed notes in both default and `compact-transcript` modes and styled `.note-group-btn` and `.note-group-action` with existing theme variables.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/transcript-notes.test.mjs test/presence-lines.test.mjs` (`38` pass, `0` fail); `npm test` (`1568` tests: `1535` pass, `18` skipped, `13` fail / `2` cancelled from parallel-load contention across `build-scripts`, `file-credit`, `multi-share`, `music-relay`, `music-source`, `transfer-resume-restart`, `upnp`, `voice-channels`, and `voice-start`, which passed `70/70` on isolated re-runs). `node tools/app-smoke-check.mjs` was blocked by existing `electron.exe` processes running in `D:\Github Repos\asscrack-gemini`.
+
 ## 1.0.13 (2026-11-30): Real NYT Daily Wordle, Mobile PWA desktop-parity UI, network map avatars, and multi-PC UPnP
 
 Release 1.0.13 is the thirteenth update of 1.0.0. A 1.0.0 through 1.0.12 app gets it with the signed update

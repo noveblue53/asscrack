@@ -280,6 +280,95 @@
 
     window.dayRowsCore = Object.freeze({ dayKey, midnight, dayLabel, isDayRow, timeOf, fixBefore, fixAround, beforeRemove });
 
+    // ---- Collapsed presence / link note groups ----
+
+    const COLLAPSE_MIN = 3;
+
+    function isEventNote(row) {
+        return Boolean(row?.classList?.contains('note')) && (row.dataset?.kind === 'presence' || row.dataset?.kind === 'link');
+    }
+
+    function isGroupRow(row) {
+        return Boolean(row?.classList?.contains('note')) && row.dataset?.kind === 'group';
+    }
+
+    function groupLabel(count, expanded) {
+        return { countText: `${count} connection events`, actionText: expanded ? 'Hide' : 'Show' };
+    }
+
+    function groupTimeRange(run) {
+        const start = clock(Number(run[0].dataset?.time) || 0);
+        const end = clock(Number(run[run.length - 1].dataset?.time) || 0);
+        return start === end ? start : `${start}–${end}`;
+    }
+
+    function setNoteHidden(row, hidden) {
+        row.hidden = hidden;
+        if (hidden) row.setAttribute('hidden', '');
+        else row.removeAttribute('hidden');
+    }
+
+    function applyGroupState(groupRow, expanded, countText, timeText) {
+        groupRow.dataset.expanded = expanded ? 'true' : 'false';
+        const btn = groupRow.querySelector('.note-group-btn');
+        if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        const actionEl = groupRow.querySelector('.note-group-action');
+        if (actionEl) actionEl.textContent = expanded ? 'Hide' : 'Show';
+        if (countText !== undefined) {
+            const countEl = groupRow.querySelector('.note-group-count');
+            if (countEl) countEl.textContent = countText;
+        }
+        if (timeText !== undefined) {
+            const timeEl = groupRow.querySelector('.time');
+            if (timeEl) timeEl.textContent = timeText;
+        }
+    }
+
+    // Partition contiguous runs of presence/link notes (including adjacent/interior group rows) and sync toggle rows.
+    function syncGroups(list, makeGroup) {
+        if (!list) return;
+        const runs = [];
+        let cur = null;
+        for (const row of Array.from(list.children)) {
+            if (isEventNote(row) || isGroupRow(row)) {
+                if (!cur) cur = { notes: [], groups: [] };
+                if (isEventNote(row)) cur.notes.push(row);
+                else cur.groups.push(row);
+            } else if (cur) {
+                runs.push(cur);
+                cur = null;
+            }
+        }
+        if (cur) runs.push(cur);
+
+        for (const { notes, groups } of runs) {
+            if (notes.length < COLLAPSE_MIN) {
+                for (const g of groups) g.remove();
+                for (const n of notes) setNoteHidden(n, false);
+                continue;
+            }
+            const groupRow = groups[0] ?? makeGroup();
+            const expanded = groups[0] ? groupRow.dataset?.expanded === 'true' : false;
+            for (let i = 1; i < groups.length; i++) groups[i].remove();
+            if (notes[0].previousElementSibling !== groupRow) list.insertBefore(groupRow, notes[0]);
+            const { countText } = groupLabel(notes.length, expanded);
+            applyGroupState(groupRow, expanded, countText, groupTimeRange(notes));
+            for (const n of notes) setNoteHidden(n, !expanded);
+        }
+    }
+
+    function toggleGroup(list, groupRow) {
+        if (!list || !isGroupRow(groupRow)) return false;
+        const expanded = groupRow.dataset?.expanded !== 'true';
+        applyGroupState(groupRow, expanded);
+        for (let el = groupRow.nextElementSibling; isEventNote(el); el = el.nextElementSibling) {
+            setNoteHidden(el, !expanded);
+        }
+        return expanded;
+    }
+
+    window.noteGroupsCore = Object.freeze({ COLLAPSE_MIN, isEventNote, isGroupRow, syncGroups, toggleGroup });
+
     if (typeof document === 'undefined') return;
 
     // ---- DOM part ----
@@ -312,6 +401,38 @@
         return makeNote('day', dayLabel(time, Date.now()), time);
     }
 
+    function makeGroup() {
+        const item = document.createElement('li');
+        item.className = 'note note-group';
+        item.dataset.kind = 'group';
+        item.dataset.expanded = 'false';
+        const span = document.createElement('span');
+        span.className = 'note-text';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'note-group-btn';
+        btn.setAttribute('aria-expanded', 'false');
+        const count = document.createElement('span');
+        count.className = 'note-group-count';
+        const action = document.createElement('span');
+        action.className = 'note-group-action';
+        action.textContent = 'Show';
+        btn.append(count, ' ', action);
+        btn.addEventListener('click', () => {
+            const list = item.parentElement;
+            if (!list) return;
+            const visible = list === messageList;
+            const state = visible ? window.reading?.beforeChange() : null;
+            toggleGroup(list, item);
+            if (visible) window.reading?.afterChange(state);
+        });
+        span.append(btn);
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'time';
+        item.append(span, timeSpan);
+        return item;
+    }
+
     function allLists() {
         const lists = [messageList, ...(window.roomChannels?.storedLists?.() ?? [])];
         return lists.filter((list, i) => list && lists.indexOf(list) === i);
@@ -334,7 +455,10 @@
 
     function placed(list, row) {
         checkDay();
-        if (list) fixAround(list, row, makeDay);
+        if (list) {
+            fixAround(list, row, makeDay);
+            syncGroups(list, makeGroup);
+        }
     }
 
     // A note at the end of the list of a channel (default: general, for presence and link notes). Gap N5 gives the
@@ -359,6 +483,7 @@
         const after = beforeRemove(list, row, makeDay);
         row.remove();
         after();
+        syncGroups(list, makeGroup);
     }
 
     function generalList() {

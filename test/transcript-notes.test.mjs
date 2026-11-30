@@ -266,3 +266,177 @@ test('day labels: the DOM part writes the labels again after the local day chang
     intervals[0]();
     assert.equal(label(), 'Yesterday');
 });
+
+// ---- Collapsed presence / link note groups ----
+
+function loadDomNotes() {
+    const { document, window } = createDom([{ id: 'messages', tag: 'ul' }]);
+    const context = { window, document, setInterval: () => 1, clearInterval() {} };
+    window.document = document;
+    vm.createContext(context);
+    vm.runInContext(source, context, { filename: 'transcript-notes.js' });
+    return { document, window, list: document.getElementById('messages'), notesDom: window.transcriptNotes };
+}
+
+test('note groups: runs of 1 or 2 presence/link notes stay visible with no toggle row', () => {
+    const { list, notesDom } = loadDomNotes();
+    const n1 = notesDom.append('presence', 'Alice joined the room.', day(21, 10, 0));
+    const n2 = notesDom.append('link', 'Reconnected.', day(21, 10, 1));
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 0);
+    assert.equal(n1.hidden, false);
+    assert.equal(n1.hasAttribute('hidden'), false);
+    assert.equal(n2.hidden, false);
+    assert.equal(n2.hasAttribute('hidden'), false);
+});
+
+test('note groups: run of 3+ presence/link notes collapses by default with toggle row', () => {
+    const { list, notesDom } = loadDomNotes();
+    const n1 = notesDom.append('presence', 'Alice joined the room.', day(21, 10, 0));
+    const n2 = notesDom.append('presence', 'Bob joined the room.', day(21, 10, 1));
+    const n3 = notesDom.append('link', 'Connection lost.', day(21, 10, 5));
+    const groups = list.children.filter(li => li.dataset.kind === 'group');
+    assert.equal(groups.length, 1);
+    const g = groups[0];
+    assert.equal(g.dataset.expanded, 'false');
+    assert.equal(g.nextElementSibling, n1);
+    const btn = g.querySelector('.note-group-btn');
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(g.querySelector('.note-group-count').textContent, '3 connection events');
+    assert.equal(g.querySelector('.note-group-action').textContent, 'Show');
+    assert.equal(g.querySelector('.time').textContent, '10:00–10:05');
+    for (const n of [n1, n2, n3]) {
+        assert.equal(n.hidden, true);
+        assert.equal(n.hasAttribute('hidden'), true);
+    }
+});
+
+test('note groups: clicking toggle expands and re-collapses all notes in the run', () => {
+    const { list, notesDom } = loadDomNotes();
+    const n1 = notesDom.append('presence', 'Alice joined the room.', day(21, 10, 0));
+    const n2 = notesDom.append('presence', 'Bob joined the room.', day(21, 10, 0));
+    const n3 = notesDom.append('presence', 'Carol joined the room.', day(21, 10, 0));
+    const g = list.children.find(li => li.dataset.kind === 'group');
+    assert.equal(g.querySelector('.time').textContent, '10:00');
+    const btn = g.querySelector('.note-group-btn');
+    btn.click();
+    assert.equal(g.dataset.expanded, 'true');
+    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(g.querySelector('.note-group-action').textContent, 'Hide');
+    for (const n of [n1, n2, n3]) {
+        assert.equal(n.hidden, false);
+        assert.equal(n.hasAttribute('hidden'), false);
+    }
+    btn.click();
+    assert.equal(g.dataset.expanded, 'false');
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(g.querySelector('.note-group-action').textContent, 'Show');
+    for (const n of [n1, n2, n3]) {
+        assert.equal(n.hidden, true);
+        assert.equal(n.hasAttribute('hidden'), true);
+    }
+});
+
+test('note groups: appending a 4th note preserves collapsed or expanded state and updates count', () => {
+    const { list, notesDom } = loadDomNotes();
+    notesDom.append('presence', 'Alice joined the room.', day(21, 10, 0));
+    notesDom.append('presence', 'Bob joined the room.', day(21, 10, 1));
+    notesDom.append('presence', 'Carol joined the room.', day(21, 10, 2));
+    const n4 = notesDom.append('presence', 'Dave joined the room.', day(21, 10, 3));
+    const g = list.children.find(li => li.dataset.kind === 'group');
+    assert.equal(g.dataset.expanded, 'false');
+    assert.equal(g.querySelector('.note-group-count').textContent, '4 connection events');
+    assert.equal(g.querySelector('.time').textContent, '10:00–10:03');
+    assert.equal(n4.hidden, true);
+
+    g.querySelector('.note-group-btn').click();
+    const n5 = notesDom.append('presence', 'Eve joined the room.', day(21, 10, 4));
+    assert.equal(g.dataset.expanded, 'true');
+    assert.equal(g.querySelector('.note-group-count').textContent, '5 connection events');
+    assert.equal(g.querySelector('.time').textContent, '10:00–10:04');
+    assert.equal(n5.hidden, false);
+});
+
+test('note groups: day boundaries split runs and keep day headers visible above each toggle row', () => {
+    const { list, notesDom } = loadDomNotes();
+    for (const m of [0, 1, 2]) notesDom.append('presence', `A${m}`, day(20, 23, 50 + m));
+    for (const m of [0, 1, 2]) notesDom.append('presence', `B${m}`, day(21, 0, m));
+    const kinds = list.children.map(li => li.dataset.kind);
+    assert.deepEqual(kinds, [
+        'day', 'group', 'presence', 'presence', 'presence',
+        'day', 'group', 'presence', 'presence', 'presence'
+    ]);
+    const dayRows = list.children.filter(isDayRow);
+    assert.equal(dayRows.every(d => !d.hidden), true);
+});
+
+test('note groups: inserting a chat message or offer note splits a collapsed run cleanly', () => {
+    const { document, list, notesDom } = loadDomNotes();
+    const n1 = notesDom.append('presence', 'A1', day(21, 10, 0));
+    const n2 = notesDom.append('presence', 'A2', day(21, 10, 1));
+    const n3 = notesDom.append('presence', 'A3', day(21, 10, 2));
+    const n4 = notesDom.append('presence', 'A4', day(21, 10, 3));
+    const n5 = notesDom.append('presence', 'A5', day(21, 10, 4));
+    // Insert a chat message between n2 and n3: first sub-run has 2 (un-hidden), second has 3 (collapsed).
+    const chat = row(document, day(21, 10, 1) + 30000, 'hi');
+    list.insertBefore(chat, n3);
+    notesDom.placed(list, chat);
+    assert.equal(n1.hidden, false);
+    assert.equal(n2.hidden, false);
+    assert.equal(n3.hidden, true);
+    assert.equal(n4.hidden, true);
+    assert.equal(n5.hidden, true);
+    const groups = list.children.filter(li => li.dataset.kind === 'group');
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].nextElementSibling, n3);
+    assert.equal(groups[0].querySelector('.note-group-count').textContent, '3 connection events');
+
+    // Now insert an offer note before n5: second sub-run splits into 2 (n3, n4) and 1 (n5), so no groups remain.
+    const offer = notesDom.makeNote('offer', 'File offer', day(21, 10, 3) + 30000);
+    list.insertBefore(offer, n5);
+    notesDom.placed(list, offer);
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 0);
+    for (const n of [n1, n2, n3, n4, n5]) assert.equal(n.hidden, false);
+});
+
+test('note groups: removing notes below threshold removes toggle row and un-hides remaining notes', () => {
+    const { list, notesDom } = loadDomNotes();
+    const n1 = notesDom.append('presence', 'A1', day(21, 10, 0), 'general', 'id-1');
+    const n2 = notesDom.append('presence', 'A2', day(21, 10, 1), 'general', 'id-2');
+    const n3 = notesDom.append('presence', 'A3', day(21, 10, 2), 'general', 'id-3');
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 1);
+    notesDom.removeNote('id-2');
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 0);
+    assert.equal(n1.hidden, false);
+    assert.equal(n1.hasAttribute('hidden'), false);
+    assert.equal(n3.hidden, false);
+    assert.equal(n3.hasAttribute('hidden'), false);
+    // Also test remove(row) directly.
+    const n4 = notesDom.append('presence', 'A4', day(21, 10, 3), 'general', 'id-4');
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 1);
+    notesDom.remove(n4);
+    assert.equal(list.children.filter(li => li.dataset.kind === 'group').length, 0);
+    assert.equal(n1.hidden, false);
+    assert.equal(n3.hidden, false);
+});
+
+test('note groups: restore(notes) collapses bursts across 2 days cleanly', () => {
+    const { list, notesDom } = loadDomNotes();
+    const saved = [
+        { id: 's1', kind: 'presence', text: 'A1', time: day(20, 9, 0) },
+        { id: 's2', kind: 'presence', text: 'A2', time: day(20, 9, 1) },
+        { id: 's3', kind: 'link', text: 'Connection lost.', time: day(20, 9, 2) },
+        { id: 's4', kind: 'presence', text: 'B1', time: day(21, 11, 0) },
+        { id: 's5', kind: 'presence', text: 'B2', time: day(21, 11, 1) },
+        { id: 's6', kind: 'presence', text: 'B3', time: day(21, 11, 2) },
+        { id: 's7', kind: 'presence', text: 'B4', time: day(21, 11, 3) }
+    ];
+    assert.equal(notesDom.restore(saved), 7);
+    const groups = list.children.filter(li => li.dataset.kind === 'group');
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].querySelector('.note-group-count').textContent, '3 connection events');
+    assert.equal(groups[1].querySelector('.note-group-count').textContent, '4 connection events');
+    assert.deepEqual(list.children.map(li => li.dataset.kind), [
+        'day', 'group', 'presence', 'presence', 'link',
+        'day', 'group', 'presence', 'presence', 'presence', 'presence'
+    ]);
+});

@@ -39,6 +39,37 @@ body.compact-transcript #messages > li.note:not([data-kind="day"]) { display: gr
 body.compact-transcript #messages > li.note .note-text { grid-column: 2 / -1; grid-row: 1; }
 body.compact-transcript #messages > li.note .time { margin-left: 0; }
 
+/* Collapsed presence / link note runs: keep [hidden] effective in both default and compact transcript modes. */
+#messages > li.note[hidden],
+body.compact-transcript #messages > li.note[hidden] {
+  display: none;
+}
+
+.note-group-btn {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.note-group-btn:hover {
+  background: var(--line-soft, rgba(128, 128, 128, 0.12));
+  border-color: var(--line, currentColor);
+}
+
+.note-group-btn:focus-visible {
+  outline: 2px solid var(--focus, #ffcf40);
+  outline-offset: 2px;
+}
+
+.note-group-action {
+  font-style: normal;
+  text-decoration: underline;
+}
+
 /* Gap B3: "Send again" below "Only on this computer". */
 #messages li .btn-resend { align-self: flex-start; margin-top: 2px; font-size: 0.8em; }
 .compact-transcript #messages .btn-resend { grid-column: 3 / -1; justify-self: start; }
