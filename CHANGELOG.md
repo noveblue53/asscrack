@@ -9,6 +9,16 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Mobile bridge hardening and client test coverage** (`src/mobile/transport.js`, `src/mobile/app.js`, `src/application/mobile-bridge.mjs`, `src/application/mobile-auth.mjs`, `src/application/main.js`):
+  - Added `'members'` to `SSE_EVENTS` in `src/mobile/transport.js` so live member and presence updates reach the mobile UI.
+  - Updated `es.onerror` in `src/mobile/transport.js` to check `getSession()` before scheduling reconnect and emit `'revoked'` on `401` so revoked devices return to the pair screen without hammering auth rate limits.
+  - Updated `applySnapshot` in `src/mobile/app.js` to clear `whispers` and `whisperTarget` on room changes (`room-opened`, `room-left`, or new `roomId`) and preserve `activeChannelId` across same-room SSE reconnect snapshots when the channel still exists.
+  - Wrapped `decodeURIComponent` in `/api/media/` and attached a `.catch()` error handler to `https.createServer` `handleRequest` in `src/application/mobile-bridge.mjs` to return `400`/`500` cleanly without unhandled rejections.
+  - Added `waitForWindowReload` (with `did-finish-load`, `did-fail-load`, `closed`, and timeout cleanup) for `openRoom` in `src/application/main.js`, generation tracking for `setupUpnp`, `maxSseClients` (`32`) with dead-client pruning in `src/application/mobile-bridge.mjs`, and `maxDevices` (`32`, LRU eviction) and `maxRateLimitEntries` (`1024`, expired pruning + oldest eviction) in `src/application/mobile-auth.mjs`.
+  - Added `test/mobile-client.test.mjs` (`transport.js`, `app.js`, `mobile-bridge-ui.js`) and failing-first regression tests in `test/mobile-bridge.test.mjs` and `test/mobile-auth.test.mjs`.
+  - Verified (`127.0.0.1`): `node --test test/mobile-bridge.test.mjs test/mobile-auth.test.mjs test/mobile-client.test.mjs` (`11` pass, `0` fail); `npm test` (`1472` tests: `1437` pass, `18` skipped, `17` fail — `8` `createClock()` room-code expiry failures in `test/knock.test.mjs` and `test/diag-knock.test.mjs` also failing on `origin/main` `0dc80e9`, and `9` parallel-load timing failures across `test/file-swarm-transfer.test.mjs`, `test/friend-journal.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-relay.test.mjs`, `test/transfer-resume-restart.test.mjs`, and `test/upnp.test.mjs` that passed `46`/`46` when run alone).
+  - Verified (`this PC`): `node tools/app-smoke-check.mjs` (`0` errors, `cdpPort: 9500`).
+
 - **Mobile pairing QR format-information fix** (`src/application/mobile-qr.mjs`, `src/application/styles.css`, `test/mobile-qr.test.mjs`):
   - Fixed `applyMask()` to place the 15-bit format-information word MSB-first into both ISO/IEC 18004 format strips so iPhone/mobile cameras decode pairing QR codes reliably, and increased `.mobile-qr-box svg` to `220px`.
   - Added a full ISO/IEC 18004 round-trip QR decoder test across Versions 1–10 in `test/mobile-qr.test.mjs`.

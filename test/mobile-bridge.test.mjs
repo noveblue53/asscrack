@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { createMobileBridge } from '../src/application/mobile-bridge.mjs';
+import { createMobileBridge, waitForWindowReload } from '../src/application/mobile-bridge.mjs';
 import { createRoomMedia } from '../src/application/room-media.mjs';
 
 function httpsReq(url, { method = 'GET', headers = {}, body = null, ca } = {}) {
@@ -249,4 +250,195 @@ test('mobile bridge: lifecycle, pairing, SSE, POST actions, media auth gating, r
         await bridge.stop();
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('mobile bridge: malformed /api/media/%E0%A4%A returns 400 and unexpected handler errors return 500 without unhandledRejection', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-err-'));
+    let throwOnGetState = false;
+    const unhandled = [];
+    const onUnhandled = err => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        }),
+        getState: () => {
+            if (throwOnGetState) throw new Error('boom');
+            return { savedRooms: [], activeRoom: null, channels: [], messages: [], members: [] };
+        }
+    });
+
+    try {
+        const started = await bridge.setEnabled(true);
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const base = `https://127.0.0.1:${started.port}`;
+        const token = new URL(bridge.getPairingInfo().lanUrl).searchParams.get('t');
+        const pairRes = await httpsReq(`${base}/api/pair`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, label: 'ErrTest' })
+        });
+        const cookie = pairRes.headers['set-cookie'][0].split(';')[0];
+
+        const badMedia = await httpsReq(`${base}/api/media/%E0%A4%A`, {
+            ca: certPem,
+            headers: { Cookie: cookie }
+        });
+        assert.equal(badMedia.status, 400);
+
+        throwOnGetState = true;
+        const errRooms = await httpsReq(`${base}/api/rooms`, {
+            ca: certPem,
+            headers: { Cookie: cookie }
+        });
+        assert.equal(errRooms.status, 500);
+
+        await new Promise(r => setTimeout(r, 20));
+        assert.equal(unhandled.length, 0, 'must not emit unhandledRejection');
+    } finally {
+        process.off('unhandledRejection', onUnhandled);
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('mobile bridge: setupUpnp ignores stale start generation after stop/start', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-upnp-'));
+    let resolveFirstMap;
+    let firstUnmapped = false;
+    let firstClosed = false;
+    let mapperCalls = 0;
+
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        portMapperFactory: () => {
+            mapperCalls++;
+            if (mapperCalls === 1) {
+                return {
+                    map: () => new Promise(r => { resolveFirstMap = r; }),
+                    externalIp: async () => '203.0.113.99',
+                    unmap: async () => { firstUnmapped = true; },
+                    close: async () => { firstClosed = true; }
+                };
+            }
+            return {
+                map: async () => {},
+                externalIp: async () => '198.51.100.2',
+                unmap: async () => {},
+                close: async () => {}
+            };
+        }
+    });
+
+    try {
+        await bridge.start();
+        while (!resolveFirstMap) await new Promise(r => setTimeout(r, 10));
+        await bridge.stop();
+        await bridge.start();
+        for (let i = 0; i < 40 && bridge.getStatus().upnpStatus === 'mapping'; i++) {
+            await new Promise(r => setTimeout(r, 15));
+        }
+        assert.equal(bridge.getStatus().externalIp, '198.51.100.2');
+
+        // Resolve stale first mapper
+        resolveFirstMap();
+        await new Promise(r => setTimeout(r, 30));
+
+        assert.equal(firstUnmapped, true, 'stale mapper must be unmapped');
+        assert.equal(firstClosed, true, 'stale mapper must be closed');
+        assert.equal(bridge.getStatus().externalIp, '198.51.100.2');
+        assert.equal(bridge.getStatus().upnpStatus, 'mapped');
+    } finally {
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('mobile bridge: caps concurrent SSE clients', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-bridge-sse-'));
+    const bridge = createMobileBridge({
+        dir,
+        bindHost: '127.0.0.1',
+        selectLanIp: () => '127.0.0.1',
+        maxSseClients: 2,
+        portMapperFactory: () => ({
+            map: async () => {},
+            externalIp: async () => null,
+            unmap: async () => {},
+            close: async () => {}
+        })
+    });
+
+    const openReqs = [];
+    try {
+        const started = await bridge.start();
+        const certPem = JSON.parse(fs.readFileSync(path.join(dir, 'cert.json'), 'utf8')).certPem;
+        const base = `https://127.0.0.1:${started.port}`;
+        const token = new URL(bridge.getPairingInfo().lanUrl).searchParams.get('t');
+        const pairRes = await httpsReq(`${base}/api/pair`, {
+            method: 'POST',
+            ca: certPem,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, label: 'SseTest' })
+        });
+        const cookie = pairRes.headers['set-cookie'][0].split(';')[0];
+
+        const openSse = () => new Promise(resolve => {
+            const req = https.request(`${base}/api/events`, {
+                headers: { Cookie: cookie },
+                ca: certPem
+            }, res => {
+                openReqs.push(req);
+                resolve(res.statusCode);
+            });
+            req.end();
+        });
+
+        assert.equal(await openSse(), 200);
+        assert.equal(await openSse(), 200);
+        assert.equal(await openSse(), 503);
+    } finally {
+        for (const req of openReqs) req.destroy();
+        await bridge.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('waitForWindowReload resolves and cleans listeners on load, fail, closed, and timeout', async () => {
+    function makeWin(onReload) {
+        const win = new EventEmitter();
+        win.webContents = new EventEmitter();
+        win.webContents.reload = () => onReload?.(win);
+        return win;
+    }
+
+    const w1 = makeWin(w => setImmediate(() => w.webContents.emit('did-finish-load')));
+    await waitForWindowReload(w1, 200);
+    assert.equal(w1.webContents.listenerCount('did-finish-load'), 0);
+    assert.equal(w1.webContents.listenerCount('did-fail-load'), 0);
+    assert.equal(w1.listenerCount('closed'), 0);
+
+    const w2 = makeWin(w => setImmediate(() => w.webContents.emit('did-fail-load')));
+    await waitForWindowReload(w2, 200);
+    assert.equal(w2.webContents.listenerCount('did-finish-load'), 0);
+
+    const w3 = makeWin(w => setImmediate(() => w.emit('closed')));
+    await waitForWindowReload(w3, 200);
+    assert.equal(w3.listenerCount('closed'), 0);
+
+    const w4 = makeWin(() => {});
+    await waitForWindowReload(w4, 30);
+    assert.equal(w4.webContents.listenerCount('did-finish-load'), 0);
+    assert.equal(w4.webContents.listenerCount('did-fail-load'), 0);
+    assert.equal(w4.listenerCount('closed'), 0);
 });

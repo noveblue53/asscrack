@@ -67,3 +67,55 @@ test('mobile auth: single-use pairing token, hashed cookie persistence, revocati
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('mobile auth: caps paired devices by LRU and prunes/caps rateLimits', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-auth-cap-'));
+    let clock = 1_000_000;
+    try {
+        const auth = createMobileAuth({
+            dir,
+            maxAttempts: 1,
+            windowMs: 10_000,
+            maxDevices: 3,
+            maxRateLimitEntries: 3,
+            now: () => clock
+        });
+
+        // Pair 3 devices
+        const pairOne = label => auth.exchangePairingToken(auth.createPairingToken().token, { label });
+        const d0 = pairOne('Dev0');
+        clock += 100;
+        const d1 = pairOne('Dev1');
+        clock += 100;
+        const d2 = pairOne('Dev2');
+        clock += 100;
+
+        // Touch d0 so d1 becomes least-recently-seen
+        assert.ok(auth.authenticateCookie(`asscrack_mobile=${encodeURIComponent(d0.sessionToken)}`));
+        clock += 100;
+        const d3 = pairOne('Dev3');
+        assert.ok(d3);
+
+        const ids = auth.listDevices().map(d => d.id);
+        assert.equal(ids.length, 3);
+        assert.equal(ids.includes(d1.device.id), false, 'least-recently-seen device must be evicted');
+        assert.equal(ids.includes(d0.device.id), true);
+        assert.equal(ids.includes(d2.device.id), true);
+        assert.equal(ids.includes(d3.device.id), true);
+
+        // Rate limits: expired entries are pruned first without evicting active ones
+        assert.equal(auth.checkAuthRateLimit('ip-old').allowed, true);
+        clock += 11_000; // ip-old expired
+        assert.equal(auth.checkAuthRateLimit('ip-1').allowed, true);
+        assert.equal(auth.checkAuthRateLimit('ip-2').allowed, true);
+        assert.equal(auth.checkAuthRateLimit('ip-3').allowed, true);
+        // Active ip-1..ip-3 should still be tracked (maxAttempts=1 -> next call blocked)
+        assert.equal(auth.checkAuthRateLimit('ip-1').allowed, false);
+
+        // Inserting ip-4 when all 3 are active evicts oldest (ip-1)
+        assert.equal(auth.checkAuthRateLimit('ip-4').allowed, true);
+        assert.equal(auth.checkAuthRateLimit('ip-1').allowed, true, 'oldest active rate limit entry evicted');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
