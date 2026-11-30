@@ -94,3 +94,30 @@ test('windowFrame supports multiple attached windows and removes IPC handlers on
     w2.win.emit('closed');
     assert.equal(handlers.size, 0, 'handlers are removed after last window closes');
 });
+
+test('windowFrame closed handler does not touch win.webContents after the window is destroyed', async t => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'frame-destroyed-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const frame = createWindowFrame(dir, 'win32');
+    const handlers = new Map();
+    const ipc = {
+        handle(name, fn) { handlers.set(name, fn); },
+        removeHandler(name) { handlers.delete(name); }
+    };
+    let destroyed = false;
+    const contents = { mainFrame: { url: PAGE }, isDestroyed: () => destroyed, send: () => {} };
+    const win = new EventEmitter();
+    Object.defineProperty(win, 'webContents', {
+        get() {
+            if (destroyed) throw new TypeError('Object has been destroyed');
+            return contents;
+        }
+    });
+    win.isDestroyed = () => destroyed;
+    win.isMaximized = () => false;
+    frame.attach(win, ipc, PAGE);
+    assert.ok(handlers.size > 0);
+    destroyed = true;
+    assert.doesNotThrow(() => win.emit('closed'));
+    assert.equal(handlers.size, 0);
+});

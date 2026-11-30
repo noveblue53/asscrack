@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Window close crash fix** (`src/application/window-frame.mjs`, `test/window-frame.test.mjs`):
+  - Cached `win.webContents` during `windowFrame.attach()` so the `closed` listener removes the window entry without touching `win.webContents` after destruction (`TypeError: Object has been destroyed`).
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/window-frame.test.mjs` (`3` pass, `0` fail) and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 ## 1.0.16 (2026-11-30): Collapsed chat connection notes, network map jiggle fix, and reliability closeout
 
 Release 1.0.16 is the sixteenth update of 1.0.0.
