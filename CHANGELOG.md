@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Local voice soundboard** (`src/application/soundboard.mjs`, `src/application/soundboard-ui.js`, `src/application/voice.js`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/voice-panel.css`, `test/soundboard.test.mjs`):
+  - Added a local voice soundboard supporting up to 12 user-picked audio clips (max 5 s duration, max 2 MB file size, 2 s per-clip cooldown), mixed into the outgoing voice capture graph only while in voice and unmuted.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/soundboard.test.mjs test/voice-gate.test.mjs test/preload-bridge.test.mjs` (`36` pass, `0` fail).
+
 - **Room-wide opt-in jukebox and top-of-chat "Now playing" strip** (`src/network/music.mjs`, `src/network/node.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-window-preload.cjs`, `src/application/music-popout.mjs`, `src/application/music.js`, `src/application/music-viz.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-relay.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-source.test.mjs`, `test/music-viz.test.mjs`):
   - Decoupled room music from voice channels into one room-wide opt-in jukebox (`JUKEBOX_CHANNEL`, `setTunedIn`, `listen` op, and `musicAuthorized`) so members can queue and listen without joining voice, and untuned peers receive no music frames.
   - Moved `#music-bar` to the top of the chat panel with a scrolling `.music-marquee` title and a `Tune in` / `Tuned in` toggle (`#music-listen`), showing a compact preview strip when a DJ is active while untuned.

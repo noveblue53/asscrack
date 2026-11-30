@@ -235,3 +235,67 @@
     transition: width 50ms linear;
   }
 }
+
+#soundboard-panel {
+  margin: 6px 8px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 12px var(--font-small);
+  color: var(--ink);
+  background: linear-gradient(180deg, #ffffff 0%, #eaf4fc 100%);
+}
+
+#soundboard-panel[hidden] {
+  display: none;
+}
+
+#soundboard-panel .sb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#soundboard-panel h2 {
+  margin: 0 auto 0 0;
+  font: italic 700 14px var(--font-title);
+  color: var(--blue-dark);
+}
+
+#soundboard-status:empty {
+  display: none;
+}
+
+#soundboard-status {
+  margin: 6px 0 0;
+  color: #a12626;
+}
+
+#soundboard-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+#soundboard-list .sb-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+#soundboard-list .sb-row {
+  display: flex;
+  gap: 2px;
+}
+
+#soundboard-list .sb-play {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#soundboard-list .sb-remove {
+  padding: 0 6px;
+}

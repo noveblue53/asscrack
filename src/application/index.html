@@ -320,12 +320,23 @@
           <button id="deafen" type="button" aria-pressed="false" title="Deafen (Ctrl+Shift+D)" aria-keyshortcuts="Control+Shift+D" hidden>Deafen</button>
           <span id="ptt-state" role="img" aria-label="Push to talk" hidden></span>
           <button id="voice-settings-toggle" type="button" aria-expanded="false" aria-controls="voice-settings">Voice settings</button>
+          <button id="soundboard-toggle" type="button" aria-expanded="false" aria-controls="soundboard-panel">Soundboard</button>
           <button id="leave-voice" type="button" hidden>Leave voice</button>
           <!-- P8b, screen-share.js: a share does not need voice. -->
           <button id="share-screen" type="button" aria-pressed="false">Share screen</button>
           <button id="mark-problem-voice" type="button" aria-haspopup="dialog" aria-controls="mark-dialog" hidden>Mark a problem…</button>
           <span id="voice-error" role="alert"></span>
         </div>
+        <section id="soundboard-panel" aria-label="Voice soundboard" hidden>
+          <div class="sb-head">
+            <h2>Soundboard</h2>
+            <span id="soundboard-count">0/12</span>
+            <button id="soundboard-add" type="button">Add clip…</button>
+            <button id="soundboard-close" type="button">Close</button>
+          </div>
+          <p id="soundboard-status" role="status"></p>
+          <div id="soundboard-list"></div>
+        </section>
       </section>
       <div id="buddy-sep" class="layout-sep" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="buddy-panel" aria-label="Resize Buddies" aria-valuenow="192" aria-valuemin="120" aria-valuemax="480"></div>
       <section id="message-panel" class="panel">
@@ -1110,6 +1121,7 @@
   <script src="whispers.js"></script>
   <script src="saved-rooms-ui.js"></script>
   <script src="voice-panel.js"></script>
+  <script src="soundboard-ui.js"></script>
   <script src="friends-ui.js"></script>
   <script src="friend-requests-ui.js"></script>
   <script src="knock-ui.js"></script>
