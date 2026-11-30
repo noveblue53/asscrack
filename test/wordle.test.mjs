@@ -9,7 +9,9 @@ import {
     dailyWord,
     evaluateGuess,
     formatShareText,
+    nextDay,
     parseWordleLine,
+    puzzleNumber,
     utcDay,
     wordleRoomTag
 } from '../src/network/wordle.mjs';
@@ -154,6 +156,83 @@ test('createWordle hides answer until finished, tracks streaks across days, and 
         // removeRoom clears persisted state.
         assert.equal(store2.removeRoom(tag), true);
         assert.equal(store2.load(tag), null);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('groupStreak, winner, puzzleNumber, and yesterday scoreboard work across days', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'asscrack-wordle-group-'));
+    try {
+        const file = join(dir, 'wordle.json');
+        const store = wordleStore(file);
+        const tag = wordleRoomTag('room-group', 'Game Night');
+        let nowMs = Date.UTC(2026, 10, 29, 12, 0, 0);
+        let emits = 0;
+
+        assert.equal(nextDay('2026-11-29'), '2026-11-30');
+        assert.equal(puzzleNumber('2026-11-01'), 1);
+
+        const w = createWordle({
+            roomTag: tag,
+            selfPlayerId: 'dev-self',
+            selfName: () => 'Parker',
+            playerIdOf: p => p,
+            nameOf: p => p,
+            store,
+            changed: () => { emits += 1; },
+            now: () => nowMs
+        });
+
+        // Day 1: local win starts groupStreak at 1.
+        w.guess(dailyWord(tag, '2026-11-29'));
+        assert.equal(w.state().groupStreak.current, 1);
+        assert.equal(w.state().groupStreak.best, 1);
+
+        // Day 2: remote win increments groupStreak to 2 and yesterday has Day 1.
+        nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+        const beforeEmit = emits;
+        w.handle('peer-sam', {
+            type: 'wordle', v: 1, op: 'result', day: '2026-11-30', status: 'won',
+            guesses: 2, rows: ['bbbbb', 'ggggg'], streak: 1, best: 1
+        });
+        assert.equal(emits, beforeEmit + 1);
+        w.handle('peer-alex', {
+            type: 'wordle', v: 1, op: 'result', day: '2026-11-30', status: 'won',
+            guesses: 2, rows: ['yyyyy', 'ggggg'], streak: 1, best: 1
+        });
+        w.handle('peer-bo', {
+            type: 'wordle', v: 1, op: 'result', day: '2026-11-30', status: 'won',
+            guesses: 4, rows: ['bbbbb', 'bbbbb', 'bbbbb', 'ggggg'], streak: 1, best: 1
+        });
+
+        const v = w.state();
+        assert.equal(v.puzzleNumber, puzzleNumber('2026-11-30'));
+        assert.equal(v.groupStreak.current, 2);
+        assert.equal(v.groupStreak.best, 2);
+        assert.equal(v.scoreboard.filter(e => e.winner).length, 2);
+        assert.equal(v.scoreboard.find(e => e.playerId === 'peer-bo').winner, false);
+        assert.equal(v.yesterday.day, '2026-11-29');
+        assert.equal(v.yesterday.scoreboard.length, 1);
+
+        // Late result for yesterday still emits and updates yesterday scoreboard.
+        const beforeYest = emits;
+        w.handle('peer-sam', {
+            type: 'wordle', v: 1, op: 'result', day: '2026-11-29', status: 'won',
+            guesses: 3, rows: ['bbbbb', 'yybbb', 'ggggg'], streak: 1, best: 1
+        });
+        assert.equal(emits, beforeYest + 1);
+        assert.equal(w.state().yesterday.scoreboard.length, 2);
+
+        // Reload from disk preserves groupStreak.
+        const w2 = createWordle({ roomTag: tag, selfPlayerId: 'dev-self', store: wordleStore(file), now: () => nowMs });
+        assert.equal(w2.state().groupStreak.current, 2);
+        assert.equal(w2.state().groupStreak.best, 2);
+
+        // Skip a day -> effective groupStreak resets to 0 while best stays 2.
+        nowMs = Date.UTC(2026, 11, 2, 12, 0, 0);
+        assert.equal(w2.state().groupStreak.current, 0);
+        assert.equal(w2.state().groupStreak.best, 2);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

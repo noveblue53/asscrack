@@ -20,10 +20,12 @@
     const RANK = { b: 1, y: 2, g: 3 };
     const MARK_CLASS = { g: 'correct', y: 'present', b: 'absent' };
     const EMOJI_MARK = new Map([['🟩', 'correct'], ['🟨', 'present'], ['⬛', 'absent']]);
+    const AVATAR_HASH = /^[a-f0-9]{16,64}$/i;
 
     let view = null;
     let draft = '';
     let busy = false;
+    let boardTab = 'today';
     const tiles = [];
     const keyButtons = new Map();
 
@@ -129,6 +131,7 @@
             ['Best', String(s.best)],
             ['Wins', `${s.won}/${s.played}`]
         ];
+        if (view?.groupStreak) items.push(['Room', String(view.groupStreak.current ?? 0)]);
         for (const [label, value] of items) {
             const box = element('div', 'wordle-stat');
             box.append(element('span', 'wordle-stat-val', value), element('span', 'wordle-stat-label', label));
@@ -139,17 +142,59 @@
     function renderScoreboard() {
         const list = byId('wordle-scoreboard');
         const empty = byId('wordle-board-empty');
+        const tabs = byId('wordle-board-tabs');
+        const todayBtn = byId('wordle-tab-today');
+        const yesterdayBtn = byId('wordle-tab-yesterday');
+        const summary = byId('wordle-board-summary');
         if (!list) return;
         list.textContent = '';
-        const entries = view?.scoreboard ?? [];
-        if (empty) empty.hidden = entries.length > 0;
+        const hasYesterday = Boolean(view?.yesterday?.scoreboard?.length);
+        if (!hasYesterday && boardTab === 'yesterday') boardTab = 'today';
+        if (tabs) tabs.hidden = !hasYesterday;
+        if (todayBtn) todayBtn.setAttribute('aria-pressed', String(boardTab === 'today'));
+        if (yesterdayBtn) yesterdayBtn.setAttribute('aria-pressed', String(boardTab === 'yesterday'));
+        const showingYesterday = boardTab === 'yesterday' && hasYesterday;
+        const entries = showingYesterday ? view.yesterday.scoreboard : (view?.scoreboard ?? []);
+        if (empty) {
+            empty.textContent = showingYesterday ? 'No scores yesterday.' : 'No scores yet today.';
+            empty.hidden = entries.length > 0;
+        }
+        if (summary) {
+            if (entries.length === 0) {
+                summary.textContent = '';
+                summary.hidden = true;
+            } else {
+                const solved = entries.filter(e => e.status === 'won');
+                const avg = solved.length ? (solved.reduce((sum, e) => sum + e.guesses, 0) / solved.length).toFixed(1) : null;
+                summary.textContent = avg ? `${solved.length}/${entries.length} solved · avg ${avg}` : `${solved.length}/${entries.length} solved`;
+                summary.hidden = false;
+            }
+        }
         const names = entries.map(e => e.name);
         for (const entry of entries) {
-            const li = element('li', entry.mine ? 'wordle-score-row mine' : 'wordle-score-row');
+            const cls = ['wordle-score-row'];
+            if (entry.mine) cls.push('mine');
+            if (entry.winner) cls.push('winner');
+            const li = element('li', cls.join(' '));
             const label = names.indexOf(entry.name) !== names.lastIndexOf(entry.name)
                 ? `${entry.name} (${String(entry.playerId).slice(-4)})` : entry.name;
             const head = element('div', 'wordle-score-head');
-            head.append(element('span', 'wordle-score-name', label));
+            const avatar = element('span', 'wordle-score-avatar', (entry.name || '?')[0].toUpperCase());
+            if (typeof entry.avatarHash === 'string' && AVATAR_HASH.test(entry.avatarHash)) {
+                const img = element('img', 'wordle-score-pic avatar-pic');
+                img.alt = '';
+                img.decoding = 'async';
+                img.draggable = false;
+                img.src = `avatar/${entry.avatarHash}`;
+                img.addEventListener('error', () => img.remove());
+                avatar.prepend(img);
+            }
+            head.append(avatar, element('span', 'wordle-score-name', label));
+            if (entry.winner) {
+                const win = element('span', 'wordle-winner-pill', '★');
+                win.title = 'Best score';
+                head.append(win);
+            }
             if (entry.streak >= 2) head.append(element('span', 'wordle-streak-pill', `${entry.streak}d`));
             const score = entry.status === 'won' ? `${entry.guesses}/6` : 'X/6';
             head.append(element('span', 'wordle-score-num', score));
@@ -182,7 +227,7 @@
             shareBtn.textContent = view?.shared ? 'Shared' : 'Share to chat';
         }
         const dayEl = byId('wordle-day');
-        if (dayEl) dayEl.textContent = view?.day ?? '';
+        if (dayEl) dayEl.textContent = view?.day ? (view.puzzleNumber ? `#${view.puzzleNumber} · ${view.day}` : view.day) : '';
         if (view?.status === 'won') {
             setDialogStatus(`Solved in ${view.guesses.length}/6 (${view.answer.toUpperCase()})`);
         } else if (view?.status === 'lost') {
@@ -377,6 +422,7 @@
         view = null;
         draft = '';
         busy = false;
+        boardTab = 'today';
         setDialogStatus('');
         render();
     }
@@ -415,6 +461,14 @@
         } catch (err) {
             setDialogStatus(errorText(err));
         }
+    });
+    byId('wordle-tab-today')?.addEventListener('click', () => {
+        boardTab = 'today';
+        renderScoreboard();
+    });
+    byId('wordle-tab-yesterday')?.addEventListener('click', () => {
+        boardTab = 'yesterday';
+        renderScoreboard();
     });
 
     api.onWordle?.(apply);

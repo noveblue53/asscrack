@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Wordle scoreboard avatars, room group streak, winner badges, and yesterday tab** (`src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/main.js`, `src/application/index.html`, `src/application/wordle-window.html`, `src/application/wordle-ui.js`, `src/application/wordle.css`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
+  - Added `puzzleNumber`, `groupStreak` persistence across consecutive UTC days, lowest-guess `winner` flags, and `yesterday` scoreboard tracking in `wordle.mjs` and `wordle-store.mjs`.
+  - Attached `avatarHash` to Wordle state in `main.js` across IPC, live `wordle` events, avatar updates, and the Wordle popout window, and rendered avatars, winner stars, room streak, summary stats, and Today/Yesterday tabs in `wordle-ui.js`, `wordle-window.html`, and `wordle.css`.
+  - Verified (`127.0.0.1` / `this PC`): targeted Wordle and preload tests (`34` pass, `0` fail), `npm test` (`1557` tests: `1538` pass, `18` skipped, `1` parallel-load timeout in `test/music-relay.test.mjs` that passed `2/2` on re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Mobile preliminary Add to Home Screen onboarding** (`src/mobile/index.html`, `src/mobile/styles.css`, `src/mobile/app.js`, `test/mobile-client.test.mjs`):
   - Auto-opens `#install-modal` once on first visit in a normal browser tab (`asscrack.installPrompted.v1` in `localStorage`), adds `#install-skip-btn` ("Continue in browser") and `#pair-install-btn` ("Add to Home Screen…") on the pairing screen, and hides both install buttons in standalone mode.
   - Verified (`127.0.0.1` / `this PC`): `node --test test/mobile-client.test.mjs test/mobile-bridge.test.mjs test/build-scripts.test.mjs` (`21` pass, `0` fail); `npm test` (`1549` tests: `1526` pass, `18` skipped, `5` contention timeouts in `music-fanout-streams`, `music-relay`, `screen-audio`, and `upnp` that passed `49/49` on re-run).
