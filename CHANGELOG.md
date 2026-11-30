@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Safe chat text formatting** (`src/application/chat-links.js`, `src/application/renderer.js`, `src/application/styles.css`, `test/chat-links.test.mjs`):
+  - Added `parseFormatting` in `chatLinksCore` and DOM rendering in `chatLinks.apply` for `**bold**`, `*italic*`, `` `inline code` ``, fenced ```` ```code blocks``` ````, and `||spoilers||` using DOM nodes and `textContent` only (no `innerHTML`).
+  - Preserved literal text inside code spans and fenced code blocks without formatting or linkifying URLs, and masked `||spoiler||` spans until clicked (preventing accidental link clicks on unrevealed spoilers).
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/chat-links.test.mjs test/room-escape.test.mjs test/text-safety.test.mjs` (`23` pass, `0` fail), `npm test` (`1572` tests: `1551` pass, `18` skipped, `3` parallel-load flakes in `music-fanout-streams.test.mjs`, `music-relay.test.mjs`, and `transfer-resume-restart.test.mjs` that passed `15/15` on isolated re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Room-wide opt-in jukebox and top-of-chat "Now playing" strip** (`src/network/music.mjs`, `src/network/node.mjs`, `src/application/music-ipc.mjs`, `src/application/preload.cjs`, `src/application/music-window-preload.cjs`, `src/application/music-popout.mjs`, `src/application/music.js`, `src/application/music-viz.js`, `src/application/music-ui.js`, `src/application/music.css`, `src/application/index.html`, `src/application/music-window.html`, `test/music.test.mjs`, `test/music-relay.test.mjs`, `test/music-fanout-streams.test.mjs`, `test/music-source.test.mjs`, `test/music-viz.test.mjs`):
   - Decoupled room music from voice channels into one room-wide opt-in jukebox (`JUKEBOX_CHANNEL`, `setTunedIn`, `listen` op, and `musicAuthorized`) so members can queue and listen without joining voice, and untuned peers receive no music frames.
   - Moved `#music-bar` to the top of the chat panel with a scrolling `.music-marquee` title and a `Tune in` / `Tuned in` toggle (`#music-listen`), showing a compact preview strip when a DJ is active while untuned.

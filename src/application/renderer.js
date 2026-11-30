@@ -119,7 +119,7 @@ function formatTime(ms) {
 
 // The text of a chat line. A message with a quotation (quote.js) gets a quotation block. The text nodes keep all the
 // characters, thus textContent is the message text (copy and find use it). The marks "> " are in span.qmark.
-// Gap D2: at the end, each http:// or https:// URL becomes a link (chat-links.js). textContent does not change.
+// Gap D2: at the end, chat formatting and http:// or https:// URLs are applied safely without innerHTML (chat-links.js).
 function fillMessageText(span, text) {
     const value = String(text ?? '');
     const parts = window.quoteCore?.split(value) ?? null;

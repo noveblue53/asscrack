@@ -972,6 +972,66 @@ body.layout-map-docked.layout-buddy-off #chat-body {
   user-select: text;
 }
 
+#messages .text strong,
+.whisper-text strong {
+  font-weight: 700;
+}
+
+#messages .text em,
+.whisper-text em {
+  font-style: italic;
+}
+
+.chat-code {
+  padding: 1px 4px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.14);
+  font-family: Consolas, 'Liberation Mono', monospace;
+  font-size: 0.92em;
+}
+
+.chat-codeblock {
+  display: block;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.14);
+  font-family: Consolas, 'Liberation Mono', monospace;
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.chat-codeblock code {
+  font-family: inherit;
+}
+
+.chat-spoiler {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--ink, #0f2f52);
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.chat-spoiler * {
+  visibility: hidden;
+}
+
+.chat-spoiler.revealed {
+  background: rgba(128, 128, 128, 0.16);
+  color: inherit;
+  cursor: text;
+  user-select: text;
+}
+
+.chat-spoiler.revealed * {
+  visibility: visible;
+}
+
 #messages .time {
   flex: none;
   font: 10px var(--font-small);
