@@ -21,6 +21,7 @@ const WORDLE_ELS = [
         { id: 'wordle-close', tag: 'button' },
         { id: 'wordle-grid', tag: 'div' },
         { id: 'wordle-status', tag: 'p' },
+        { id: 'wordle-retry', tag: 'button', hidden: true },
         { id: 'wordle-actions', tag: 'div', hidden: true, children: [
             { id: 'wordle-share', tag: 'button' },
             { id: 'wordle-copy', tag: 'button' }
@@ -311,4 +312,69 @@ test('wordle-ui renders avatars, group streak, winner badge, summary, and yester
     f.el('wordle-tab-today').click();
     assert.equal(f.el('wordle-tab-today').getAttribute('aria-pressed'), 'true');
     assert.equal(f.el('wordle-scoreboard').children.length, 2);
+});
+
+test('wordle-ui shows retry when NYT puzzle is unavailable, blocks guesses, and recovers on retry', async () => {
+    const clock = createClock();
+    let ready = false;
+    let guessCalls = 0;
+
+    const f = await loadRoomWindow({
+        clock,
+        elements: WORDLE_ELS,
+        scripts: ['wordle-ui.js'],
+        api: {
+            getWordle: async () => (ready ? {
+                day: '2026-11-30',
+                puzzleNumber: 1990,
+                puzzleStatus: 'ready',
+                puzzleSource: 'nyt',
+                puzzleError: null,
+                status: 'playing',
+                guesses: [],
+                maxGuesses: 6,
+                answer: null,
+                shared: false,
+                shareText: null,
+                stats: { current: 0, best: 0, played: 0, won: 0 },
+                groupStreak: { current: 0, best: 0 },
+                scoreboard: [],
+                yesterday: null
+            } : {
+                day: '2026-11-30',
+                puzzleNumber: 1990,
+                puzzleStatus: 'unavailable',
+                puzzleSource: 'nyt',
+                puzzleError: "Could not load today's NYT Wordle.",
+                status: 'playing',
+                guesses: [],
+                maxGuesses: 6,
+                answer: null,
+                shared: false,
+                shareText: null,
+                stats: { current: 0, best: 0, played: 0, won: 0 },
+                groupStreak: { current: 0, best: 0 },
+                scoreboard: [],
+                yesterday: null
+            }),
+            guessWordle: async () => { guessCalls += 1; throw new Error('blocked'); },
+            markWordleShared: async () => null
+        }
+    });
+    await f.login('Parker');
+
+    assert.equal(await f.window.wordleUi.command('/wordle'), true);
+    assert.equal(f.el('wordle-retry').hidden, false);
+    assert.match(f.el('wordle-status').textContent, /Could not load/);
+
+    for (const ch of 'crane') f.document.dispatchEvent(new f.Event('keydown', { key: ch }));
+    f.document.dispatchEvent(new f.Event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.equal(guessCalls, 0);
+
+    ready = true;
+    f.el('wordle-retry').click();
+    await settle();
+    assert.equal(f.el('wordle-retry').hidden, true);
+    assert.equal(f.window.wordleUi.view().puzzleStatus, 'ready');
 });

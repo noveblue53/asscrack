@@ -42,7 +42,7 @@ import * as voiceSettings from './voice-settings.mjs';
 import { listeningRoomTag, listeningStore } from './listening-store.mjs';
 import { wordleStore } from './wordle-store.mjs';
 import { attachWordlePopout } from './wordle-popout.mjs';
-import { wordleRoomTag } from '../network/wordle.mjs';
+import { fetchNytWordle, wordleRoomTag } from '../network/wordle.mjs';
 import { ALERT_KEYS, attentionSettings, createAttention, muteStore, roomMuteId, overlayDotBitmap, overlayShareBitmap } from './attention.mjs';
 import { localServerRegistry, repairPortableIdentity, windowsIdentity } from './windows-identity.mjs';
 import { createPttHook } from './ptt-hook.mjs';
@@ -1281,6 +1281,7 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
         options.screen = { ...options.screen, maxChildren: effectiveScreenForwardingCap(), hubForwarding: effectiveScreenHubForwarding() };
         options.fileSwarmOptions = { ...options.fileSwarmOptions, seedingEnabled: swarmSeeding };
         options.wordleStore = wordleRoomsStore();
+        options.wordleFetch = fetchNytWordle;
         try {
             node = await createAsscrackNode(options);
         } catch (err) {
@@ -1812,7 +1813,7 @@ const friendsPopout = attachFriendsPopout({
 handleRoomIpc('asscrack:friends-popout', () => (node ? friendsPopout.open() : false));
 const wordlePopout = attachWordlePopout({
     BrowserWindow, ipc: ipcMain, screen, profile: app.getPath('userData'), assets: __dirname,
-    getState: () => withWordleAvatars(node?.wordleState() ?? null),
+    getState: async () => withWordleAvatars(node ? await node.wordleSync() : null),
     guess: word => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleGuess(word)); },
     markShared: () => { if (!node) throw new Error('Not logged in'); return withWordleAvatars(node.wordleMarkShared()); },
     copyText: text => { clipboard.writeText(String(text ?? '').slice(0, 8192)); return true; },
@@ -2421,7 +2422,7 @@ function withWordleAvatars(view) {
     };
 }
 
-handleRoomIpc('asscrack:wordle-state', () => withWordleAvatars(node?.wordleState() ?? null));
+handleRoomIpc('asscrack:wordle-state', async () => withWordleAvatars(node ? await node.wordleSync() : null));
 handleRoomIpc('asscrack:wordle-guess', (_event, word) => {
     if (!node) throw new Error('Not logged in');
     return withWordleAvatars(node.wordleGuess(typeof word === 'string' ? word : ''));

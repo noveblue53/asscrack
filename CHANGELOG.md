@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Real NYT Daily Wordle sync and full valid-guess dictionary** (`src/network/wordle.mjs`, `src/network/wordle-words.mjs`, `src/network/wordle-valid-words.txt`, `src/network/node.mjs`, `src/application/wordle-store.mjs`, `src/application/main.js`, `src/application/wordle-ui.js`, `src/application/index.html`, `src/application/wordle-window.html`, `src/application/wordle.css`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
+  - Switched Desktop Wordle to fetch and cache the official NYT Daily Wordle (`nytimes.com/svc/wordle/v2/YYYY-MM-DD.json`) per UTC date (`fetchNytWordle`), matching NYT puzzle numbering (`2021-06-19` epoch), and added a loading/retry state (`#wordle-retry`) when NYT is unreachable instead of falling back to a local word.
+  - Expanded `WORDLE_VALID` to the full 14,855-word valid-guess list (`wordle-valid-words.txt`) and always accept the fetched NYT solution.
+  - Verified (`127.0.0.1` / `this PC`): targeted Wordle and preload tests (`37` pass, `0` fail), `npm test` (`1560` tests: `1539` pass, `18` skipped, `3` parallel-load timeouts in `music-relay.test.mjs` and `upnp.test.mjs` that passed `31/31` on re-run), and `node tools/app-smoke-check.mjs` (`ok: true`, `0` errors).
+
 - **Wordle scoreboard avatars, room group streak, winner badges, and yesterday tab** (`src/network/wordle.mjs`, `src/application/wordle-store.mjs`, `src/application/main.js`, `src/application/index.html`, `src/application/wordle-window.html`, `src/application/wordle-ui.js`, `src/application/wordle.css`, `test/wordle.test.mjs`, `test/wordle-ui.test.mjs`):
   - Added `puzzleNumber`, `groupStreak` persistence across consecutive UTC days, lowest-guess `winner` flags, and `yesterday` scoreboard tracking in `wordle.mjs` and `wordle-store.mjs`.
   - Attached `avatarHash` to Wordle state in `main.js` across IPC, live `wordle` events, avatar updates, and the Wordle popout window, and rendered avatars, winner stars, room streak, summary stats, and Today/Yesterday tabs in `wordle-ui.js`, `wordle-window.html`, and `wordle.css`.
