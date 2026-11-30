@@ -296,6 +296,7 @@ function addMessage(from, text, time, own = false, id = null, peerId = null, cha
     window.transcriptNotes?.placed(list, item);
     groupWithPrevious(item);
     if (attachment) window.chatAttachments?.decorate(item, attachment, own);
+    window.wordleUi?.decorateMessage?.(item, text);
     return item;
 }
 
@@ -319,6 +320,7 @@ function insertMessage(from, text, time, id = null, own = null, channelId = 'gen
     groupWithPrevious(item);
     groupWithPrevious(nextContentRow(item));
     if (attachment) window.chatAttachments?.decorate(item, attachment, attachment.source === selfId);
+    window.wordleUi?.decorateMessage?.(item, text);
     return item;
 }
 
@@ -874,6 +876,7 @@ function showChat(name, room) {
     heading.title = room;
     loginScreen.hidden = true;
     chatScreen.hidden = false;
+    window.wordleUi?.sync?.();
     document.body.classList.add('chat');
     window.roomTitle?.setRoom(room);
     status.textContent = '';
@@ -1014,8 +1017,7 @@ async function sendMessage() {
     }
     const wordle = !quote && window.wordleUi?.command(reply);
     if (wordle) {
-        sendBusy = true;
-        try { if (await wordle && messageInput.value === reply) messageInput.value = ''; } finally { sendBusy = false; }
+        if (await wordle && messageInput.value === reply) messageInput.value = '';
         return;
     }
     // Room music: /play <link>, /skip, /queue and /pause (music-ui.js). A reserved command never becomes a chat line.

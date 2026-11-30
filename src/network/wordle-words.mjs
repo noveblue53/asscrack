@@ -242,7 +242,138 @@ const EXTRA_VALID_RAW =
     'busks busts busty butch buteo butes butle butts butty butut butyl buxom buyer bwana bylaws ' +
     'byres byrls byssi bytes byway ' +
     'crane crate crone slate stare roate soare salet irate orate raise arise trace least stale ' +
-    'steal tears rates tales later alter alert adieu audio ouija';
+    'steal tears rates tales later alter alert adieu audio ouija ' +
+    // Common C-Z 5-letter guesses (plurals, past tenses, verbs, nouns, adjectives)
+    'cakes calls camps cards cares cases cells cents chats chips cites clubs coals coats codes coins ' +
+    'comes cooks cools copes cores costs could coups coves crabs crews crops crows cubes cures curls ' +
+    'cutes cycles dares dates deals deans debts decks deeds deems deeps desks dials dices diets dimes ' +
+    'dines dirts discs disks dives docks dolls domes doors doses doubts doves downs drags draws drips ' +
+    'drops drugs drums ducks duels dukes dumps dunes dusts duties earns earth eases edges edits elms ' +
+    'emits ends epics erases euros evils exams exits faces facts fades fails fairs falls famed fares ' +
+    'farms fasts fates fears feeds feels files fills films finds fines fires firms fives fixed fixes ' +
+    'flags flaps flats flaws fleas flees flips flocks floods flows foams folds folks fonds foods fools ' +
+    'foots fords forks forms forts fouls found fours foxes frames frees frogs fronts frosts fuels fulls ' +
+    'funds funny fuses gains games gangs gates gazes gears genes germs gifts girls gives glade glares ' +
+    'glass glows glues goals goats going golds goods graces grades grains grams grants grapes graphs ' +
+    'grasp grass grates graves grays great greed green greets grids griefs grills grinds grips groans ' +
+    'grooms groups grows guards guesses guests guides guilds guilts guitars gums gusts guys habits ' +
+    'hails hairs halfs halls halts hands hangs harms harps hates hauls hawks heads heals heaps hears ' +
+    'heart heats heavy heels heirs helds hells helms helps herbs herds heros hides highs hikes hills ' +
+    'hints hires holds holes homes hoods hooks hoops hopes horns horse hosts hours house hovers howls ' +
+    'hubs hulls humps hunts hurts husks hymns icons ideal ideas idols igloo image imams index indie ' +
+    'inner input irons issue items jails jams jeans jeers jells jerks jests jewels joins joint jokes ' +
+    'jolts judge juice jumps junks juries keeps kicks kills kinds kings kiosks kites knees knits knobs ' +
+    'knots knows labels laces lacks lakes lambs lamps lands lanes lasts lates laughs lawns layers leads ' +
+    'leafs leaks leans leaps learn lease least leave ledges leers lefts legals lemons lends levels ' +
+    'liars libels licks lids lifts lights likes limbs limits lines lingers links lions lists lives ' +
+    'loads loans lobes local locks lodges lofts logics logos loins longs looks looms loops loose lords ' +
+    'loses losses lotions lotus louds loves lowers lucks lumps lunch lungs lures lurks lusts lutes ' +
+    'macaw macho macro madams mades magic maids mails mains maize major makes males malls malts mamas ' +
+    'manes mango mania manors maple march mares marks marry marsh masks masts match mates maths mauls ' +
+    'maxims mayors meals means meats medals media medic meets melts memos mends menus mercy merges ' +
+    'merit merry mesas messy metal meter metro micro midst might miles milks mills mimics minds mines ' +
+    'minis minor mints minus mirth mists miter mixes moans moats mobs mocks modal model modem modes ' +
+    'molds moles molts moms money monks month moods moons moors moose mopes moral mores morns morph ' +
+    'mossy motel moths motif motor motto molds mounds mounts mourn mouse mouth moved mover moves movie ' +
+    'mowers mucks muds muffs mugs mules mulls mumps murals murky mushy music musks musts mutes myths ' +
+    'nails naked names nanny naps nasal nasty natal naval navels near nears necks needs nerves nests ' +
+    'never newer newly newsy niche nicks niece night ninja ninth noble nobly nods noise noisy nomad ' +
+    'nooks noons noose norms north noses notch noted notes nouns novel nudes nudge nulls numbs nurse ' +
+    'nutty nylon nymph oaken oasis oaths obese obeys object occur ocean octal octet odder oddly odors ' +
+    'offal offer often ogres oiled oiler okays olden older olive omega omens omits onion onset opens ' +
+    'opera opine opium optic orals orbit order organ other otter ought ounce outdo outer outgo ovals ' +
+    'ovary ovens overt ovoid owing owned owner oxide ozone paces packs pacts paddy fades pages pails ' +
+    'pains paint pairs paler pales palms palsy panel panes panic pansy pants papal paper parks parts ' +
+    'party pasta paste pasty patch paths patio patsy patty pause paved paves pawns payed payee payer ' +
+    'peace peach peaks peals pears peas peat pecan pedal peeks peels peeps peers penal pence penne ' +
+    'penny perch perks perky pests pesto petal petty phase phone phony photo piano picks piece piety ' +
+    'piggy pikes piled piles pills pilot pinch pines piney pings pinky pinto pints pipes pique pitch ' +
+    'pithy pivots pixel pixie pizza place plaid plain plait plane plank plans plant plate plays plaza ' +
+    'plead pleas pleat plied plies plods plops plots plows ploys pluck plugs plumb plume plump plums ' +
+    'plunk plush poach pods poems poesy poets point poise poked poker pokes polar poles polls polos ' +
+    'polyp ponds pooch pools poops poor popes poppy porch pored pores porks ports posed poser poses ' +
+    'posit posse posts pouch pound pours pouts pouty power prams prank prawn prays preen prefs preps ' +
+    'press preys price prick pride pried pries prime primo print prior prism privy prize probe prods ' +
+    'proms prone prong proof props prose proud prove prowl prows proxy prude prune psalm pubs puffs ' +
+    'puffy pulls pulps pulpy pulse pumps punch punts pupal pupil pupils puppy puree purer purrs purse ' +
+    'pushy putts putty pygmy quads quack quail quake qualm quark quart quash quasi queen queer quell ' +
+    'query quest queue quick quiet quill quilt quips quirk quite quits quota quote quoth rabbi rabid ' +
+    'raced racer races racks radar radii radio raids rails rains rainy raise rajah rakes rally ralph ' +
+    'ramen ramps ranch randy range rangy ranks rants rapid rarer rasps raspy rated rater rates ratio ' +
+    'ratty raved raven raves rawer rayon razed razes razor reach react reads ready realm reams reaps ' +
+    'rearm rears rebar rebel rebus rebut recap recut reeds reedy reefs reeks reels refer refit regal ' +
+    'rehab reign reins relax relay relic remit renal rends renew rents repay repel reply rerun reset ' +
+    'resin rests retch retro retry reuse revel revue rhino rhyme riced rices ricks rider rides ridge ' +
+    'rifle rifts right rigid rigor rinds rings rinks rinse riots ripen riper rises risen riser risks ' +
+    'risky rites rival river rivet roach roads roams roars roast robed robes robin robot rocks rocky ' +
+    'rodeo roger rogue roles rolls roman romps roofs rooks rooms roomy roost roots roped ropes roses ' +
+    'rosin rotor rouge rough round rouse route roved rover roves rowdy rowed rower royal rubes ruble ' +
+    'ruddy ruder rugbys rugs ruined ruins ruled ruler rules rumba rumor rumps runes rungs runts rupee ' +
+    'rural rusts rusty sables sacks sadly safer safes sagas sages saint salad sales sally salon salsa ' +
+    'salts salty salve salvo sands sandy saner sappy sassy satin satyr sauce saucy sauna saute saved ' +
+    'saver saves savor savoy savvy sawed saws sayed scabs scald scale scalp scaly scamp scams scans ' +
+    'scant scare scarf scars scary scene scent scion scoff scold scone scoop scope score scorn scour ' +
+    'scout scowl scram scrap scree screw scrub scrum scuba seals seams seamy sears seats sects sedan ' +
+    'seeds seedy seeks seems seeps seers segue seize sells semen sends sense sepia serif serum serve ' +
+    'setup seven sever sewed sewer shacks shade shady shaft shake shaky shale shall shalt shame shank ' +
+    'shape shard share shark sharp shave shawl shear sheds sheen sheep sheer sheet sheik shelf shell ' +
+    'shied shies shift shims shine shins shiny ships shire shirk shirt shoal shock shoes shone shook ' +
+    'shoot shops shore shorn short shots shout shove shown shows showy shred shrew shrub shrug shuck ' +
+    'shuns shunt shush shuts shyly sides siege sieve sighs sight sigma signs silks silky silly silos ' +
+    'silts since sinew singe sings sinks siren sirs sissy sites sixth sixty sized sizes skate skeet ' +
+    'skews skids skier skies skiff skill skimp skims skins skips skirt skits skulk skull skunk slabs ' +
+    'slack slags slams slang slant slaps slash slate slats slave slays sleds sleek sleep sleet slept ' +
+    'slice slick slide slime slimy sling slink slips slits slobs slogs sloop slope slosh sloth slots ' +
+    'slows slugs slums slung slunk slurp slurs slush slyly smack small smart smash smear smell smelt ' +
+    'smile smirk smite smith smock smoke smoky smote snacks snafu snags snail snake snaky snaps snare ' +
+    'snarl sneak sneer snide sniff snipe snips snobs snoop snoot snore snort snots snout snowy snubs ' +
+    'snuck snuffs soapy soaked soaps sobs socks sodas sofas softs soggy soils solar soled soles solid ' +
+    'solos solve sonar songs sonic sooth sooty soppy sores sorry sorts souls sound soups soupy sours ' +
+    'south sowed sower space spade spank spans spare spark spars spasm spate spawn speak spear speck ' +
+    'specs speed spell spelt spend spent sperm spice spicy spied spies spike spiky spill spilt spine ' +
+    'spins spiny spire spite spits splat split spoil spoke spoof spook spool spoon spore sport spots ' +
+    'spout sprat spray spree sprig spuds spunk spurn spurs spurt squad squat squib squid stabs stack ' +
+    'staff stage stags staid stain stair stake stale stalk stall stamp stand stank stars start stash ' +
+    'state stats stave stays stead steak steal steam steed steel steep steer stems steps stern stews ' +
+    'stick stiff still stilt sting stink stint stirs stock stoic stoke stole stomp stone stony stood ' +
+    'stool stoop stops store stork storm story stout stove stows strap straw stray strip stabs strum ' +
+    'strut stubs stuck studs study stuff stump stung stunk stuns stunt style suave sucks suds sugar ' +
+    'suite suits sulks sulky sully sumac sumps sunny super surer surfs surge surly sushi swabs swami ' +
+    'swamp swans swaps swarm swash swath swats swear sweat sweep sweet swell swept swift swigs swill ' +
+    'swims swine swing swipe swirl swish swiss swoon swoop sword swore sworn swung synod syrup tabby ' +
+    'table taboo tacit tacky tacts taffy tails taint taken taker takes tales talks tally talon tamed ' +
+    'tamer tames tangs tango tangy tanks taped taper tapes tapir tardy tares tarot tarps tarry tarts ' +
+    'tasks taste tasty tatty taunt tawny taxed taxes taxis teach teams tears teary tease techs teddy ' +
+    'teens teeny teeth tells tempo temps tends tenet tenor tense tents tenth tepee tepid terms terra ' +
+    'terse tests testy texts thank thaws theft their theme there these theta thick thief thigh thing ' +
+    'think third thongs thorn those three threw throb throw thrum thuds thugs thumb thump thyme tiara ' +
+    'tibia ticks tidal tides tiers tiger tight tilde tiled tiles tills tilts timed timer times timid ' +
+    'tings tints tipsy tired tires titan tithe title toads toast today toddy toils token tolls tombs ' +
+    'tomes tonal toned toner tones tonga tongs tonic tools tooth topaz topic torch torso torus total ' +
+    'toted totem totes touch tough tours towel tower towns toxic toxin trace track tract trade trail ' +
+    'train trait tramp trams traps trash trawl trays tread treat trees trend triad trial tribe trice ' +
+    'trick tried tries trike trims trios tripe trips trite troll troop trope trots trout trove truce ' +
+    'truck trued truer trues truly trump trunk truss trust truth tryst tubal tubas tuber tubes tucks ' +
+    'tufts tulip tulle tumor tuned tuner tunes tunic turbo turns tusks tutor twang tweak tweed tweet ' +
+    'twice twigs twine twins twirl twist twits twixt typed types typos udder ulcer ultra umbra uncle ' +
+    'uncut under undid undue unfed unfit unify union unite units unity unlit unmet unset untie until ' +
+    'unwed unzip upper upset urban urges urine usage users usher using usual usurp utter vague valet ' +
+    'valid valor value valve vanes vapid vapor vases vault vaunt veers vegan veils veins veldt venom ' +
+    'vents venue verbs verge verse verso verve vests vetos vexed vexes vials vibes vicar vices video ' +
+    'views vigil vigor villa vines vinyl viola viper viral virus visas visit visor vista vital vivid ' +
+    'vixen vocal vodka vogue voice voids voila volts vomit voted voter votes vouch vowed vowel voxed ' +
+    'vying wacky waded wader wades wafer wfts waged wager wages wagon waifs wails waist waits waive ' +
+    'waked waken wakes walks walls waltz wands wanes wants wards wares warms warns warps warts warty ' +
+    'wasps waste watch water watts waved waver waves waxed waxes waxen weary weave webby wedge weeds ' +
+    'weedy weeks weeps weigh weird welch welds wells welsh welts wench wends wetly whack whale wharf ' +
+    'wheat wheel whelp where which whiff while whims whine whiny whips whirl whisk white whits whole ' +
+    'whoop whose wicks widen wider wides widow width wield wights wilds wiles wills willy wimps wimpy ' +
+    'wince winch winds windy wines wings winks wiped wiper wipes wired wires wiry wiser wises wisps ' +
+    'wispy witch witty wives woken wolves woman women wombs wonks wonky woods woody wooed wooer woofs ' +
+    'wools wooly woozy words wordy works world worms wormy worry worse worst worth would wound woven ' +
+    'wowed wrack wraps wrath wreak wreck wrens wrest wring wrist write writs wrong wrote wrung wryly ' +
+    'yacht yacks yanks yards yarns yawns yearn years yeast yells yelps yields yodel yokes yolks young ' +
+    'yours youth yowls zebra zeros zesty zilch zincs zings zippy zonal zoned zones zooms';
 
 function normalizeWordList(raw) {
     const out = [];

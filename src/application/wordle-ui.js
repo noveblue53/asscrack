@@ -1,4 +1,4 @@
-// Daily Wordle dialog (wordle.mjs): interactive 5x6 board, keyboard, /wordle command, chat share, and room scoreboard.
+// Daily Wordle UI: dedicated window (wordle-window.html) or fallback dialog, /wordle command, and chat result cards.
 (function () {
     const api = window.asscrack;
     const byId = id => document.getElementById(id);
@@ -7,9 +7,11 @@
     const keyboardEl = byId('wordle-keyboard');
     if (!dialog || !gridEl || !keyboardEl || !api?.getWordle) return;
 
+    const isWindow = dialog.dataset.mode === 'window';
     const ROWS = 6;
     const COLS = 5;
     const COMMAND = /^\/wordle(?:\s+([\s\S]*))?$/i;
+    const SHARE_HEAD = /^Wordle (\d{4}-\d{2}-\d{2}) ([1-6X])\/6(?:\s+\((\d+)-day streak\))?$/;
     const KEY_ROWS = [
         ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
         ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
@@ -17,6 +19,7 @@
     ];
     const RANK = { b: 1, y: 2, g: 3 };
     const MARK_CLASS = { g: 'correct', y: 'present', b: 'absent' };
+    const EMOJI_MARK = new Map([['🟩', 'correct'], ['🟨', 'present'], ['⬛', 'absent']]);
 
     let view = null;
     let draft = '';
@@ -161,6 +164,14 @@
         }
     }
 
+    function renderBadge() {
+        const badge = byId('wordle-badge');
+        if (!badge) return;
+        const count = view?.scoreboard?.length ?? 0;
+        badge.textContent = count > 0 ? String(count) : '';
+        badge.hidden = count === 0;
+    }
+
     function renderActions() {
         const actions = byId('wordle-actions');
         const shareBtn = byId('wordle-share');
@@ -184,6 +195,7 @@
         renderKeyboard();
         renderStats();
         renderScoreboard();
+        renderBadge();
         renderActions();
     }
 
@@ -205,7 +217,12 @@
     }
 
     async function open() {
-        if (!dialog.open) {
+        if (!isWindow && api.openWordleWindow) {
+            try {
+                if (await api.openWordleWindow()) return;
+            } catch { /* Fall back to the in-page dialog. */ }
+        }
+        if (!isWindow && !dialog.open) {
             if (dialog.showModal) dialog.showModal();
             else dialog.open = true;
         }
@@ -214,7 +231,7 @@
     }
 
     function close() {
-        if (dialog.open) {
+        if (!isWindow && dialog.open) {
             if (dialog.close) dialog.close();
             else dialog.open = false;
         }
@@ -257,26 +274,83 @@
     }
 
     async function share() {
-        if (!view) await refresh();
-        if (!view || view.status === 'playing' || !view.shareText) {
-            await open();
-            setDialogStatus("Finish today's puzzle first.");
-            return false;
-        }
-        if (view.shared) {
-            setDialogStatus('Already shared today.');
-            return false;
-        }
-        const sent = await window.roomChat?.postText?.(view.shareText);
-        if (!sent) return false;
+        if (busy) return false;
+        busy = true;
         try {
+            if (!view) await refresh();
+            if (!view || view.status === 'playing' || !view.shareText) {
+                await open();
+                setDialogStatus("Finish today's puzzle first.");
+                return false;
+            }
+            if (view.shared) {
+                setDialogStatus('Already shared today.');
+                return false;
+            }
+            if (isWindow && api.shareWordle) {
+                const ok = await api.shareWordle();
+                if (ok) setDialogStatus('Shared to chat.');
+                return ok;
+            }
+            const sent = await window.roomChat?.postText?.(view.shareText);
+            if (!sent) return false;
             apply(await api.markWordleShared());
             setDialogStatus('Shared to chat.');
             return true;
         } catch (err) {
             setDialogStatus(errorText(err));
             return false;
+        } finally {
+            busy = false;
         }
+    }
+
+    function parseShare(text) {
+        const lines = String(text ?? '').trim().split(/\r?\n/);
+        if (lines.length < 2 || lines.length > ROWS + 1) return null;
+        const head = SHARE_HEAD.exec(lines[0].trim());
+        if (!head) return null;
+        const score = head[2];
+        const rowLines = lines.slice(1);
+        if (score === 'X' && rowLines.length !== ROWS) return null;
+        if (score !== 'X' && rowLines.length !== Number(score)) return null;
+        const rows = [];
+        for (const line of rowLines) {
+            const chars = [...line.trim()];
+            if (chars.length !== COLS) return null;
+            const classes = chars.map(c => EMOJI_MARK.get(c));
+            if (classes.some(c => !c)) return null;
+            rows.push(classes);
+        }
+        return { day: head[1], score, streak: head[3] ? Number(head[3]) : 0, rows };
+    }
+
+    function decorateMessage(item, text) {
+        const parsed = parseShare(text);
+        if (!item || !parsed) return false;
+        const textEl = item.querySelector?.('.text');
+        if (textEl) textEl.classList.add('sr-only');
+        const host = item.querySelector?.('.bubble-text') ?? item;
+        const card = element('div', 'wordle-chat-card');
+        const head = element('div', 'wordle-card-head');
+        head.append(element('span', 'wordle-card-title', 'Wordle'));
+        head.append(element('span', 'wordle-card-day', parsed.day));
+        if (parsed.streak >= 2) head.append(element('span', 'wordle-streak-pill', `${parsed.streak}d`));
+        head.append(element('span', 'wordle-card-score', `${parsed.score}/6`));
+        const grid = element('div', 'wordle-card-grid');
+        grid.setAttribute('aria-hidden', 'true');
+        for (const row of parsed.rows) {
+            const rowEl = element('div', 'wordle-card-row');
+            for (const cls of row) rowEl.append(element('span', `wordle-card-cell ${cls}`));
+            grid.append(rowEl);
+        }
+        const label = view?.day === parsed.day && view?.status !== 'playing' ? 'View board' : 'Play';
+        const playBtn = element('button', 'wordle-card-play', label);
+        playBtn.type = 'button';
+        playBtn.addEventListener('click', () => void open());
+        card.append(head, grid, playBtn);
+        host.append(card);
+        return true;
     }
 
     function isCommand(text) {
@@ -317,13 +391,16 @@
     });
 
     document.addEventListener('keydown', event => {
-        if (!dialog.open || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!(isWindow || dialog.open) || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!view || view.status !== 'playing' || busy) return;
+        if (event.key === 'Enter' && event.target?.tagName === 'BUTTON' && !event.target.classList?.contains?.('wordle-key')) return;
         if (event.key === 'Enter' || event.key === 'Backspace' || /^[a-zA-Z]$/.test(event.key)) {
             event.preventDefault();
             handleKey(event.key);
         }
     });
 
+    byId('wordle-toggle')?.addEventListener('click', () => void open());
     byId('wordle-open')?.addEventListener('click', () => {
         byId('room-options')?.hidePopover?.();
         void open();
@@ -341,7 +418,10 @@
     });
 
     api.onWordle?.(apply);
+    api.onWordleShareRequest?.(() => void share());
     api.onPeerName?.(() => renderScoreboard());
 
-    window.wordleUi = { open, close, command, isCommand, share, reset, view: () => view };
+    if (isWindow) void refresh();
+
+    window.wordleUi = { open, close, sync: refresh, command, isCommand, share, decorateMessage, parseShare, reset, view: () => view };
 })();

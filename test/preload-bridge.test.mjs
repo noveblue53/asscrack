@@ -217,16 +217,22 @@ test('the wordle calls send the guess as text, and onWordle gives the view', () 
     b.api.guessWordle('crane');
     b.api.guessWordle();
     b.api.markWordleShared();
+    b.api.openWordleWindow();
     assert.deepEqual(b.invoked, [
         ['asscrack:wordle-state'],
         ['asscrack:wordle-guess', 'crane'],
         ['asscrack:wordle-guess', ''],
-        ['asscrack:wordle-shared']
+        ['asscrack:wordle-shared'],
+        ['asscrack:wordle-popout']
     ]);
     const got = [];
     b.api.onWordle(view => got.push(view));
     b.emit('asscrack:wordle', { day: '2026-11-30' });
     assert.deepEqual(JSON.parse(JSON.stringify(got)), [{ day: '2026-11-30' }]);
+    let shareRequested = 0;
+    b.api.onWordleShareRequest(() => { shareRequested += 1; });
+    b.emit('asscrack:wordle-share-request');
+    assert.equal(shareRequested, 1);
 });
 
 // G5: the calls of the Windows app shell. The window gives no path and no room ID: the main process has them.
