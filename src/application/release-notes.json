@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.18",
+    "date": "2026-11-30",
+    "notes": [
+      "- Fixed a reconnect loop with peers still running 1.0.10 or 1.0.11 by withholding v2 room code state from older peers.",
+      "- Rapid Connection lost / Reconnected notices within 60 seconds now replace in place instead of flooding chat, and Room -> History now includes a Clear connection updates button that keeps your chat messages."
+    ]
+  },
+  {
     "version": "1.0.17",
     "date": "2026-11-30",
     "notes": [

@@ -58,10 +58,19 @@
         let loss = null;
         // After the return: { at, before }. A peer of before that is not back at at + HOLD_MS gets its note then.
         let back = null;
+        // { id, time } of the last Connection lost / Reconnected link note, so rapid flaps replace instead of flooding.
+        let lastLink = null;
 
         function note(kind, text, time, replaces = null) {
             const action = { type: 'note', kind, text, time, id: String(makeId(time)), replaces };
             out.push(action);
+            return action;
+        }
+
+        function linkNote(text, now) {
+            const replaces = lastLink && now - lastLink.time <= MERGE_MS ? lastLink.id : null;
+            const action = note('link', text, now, replaces);
+            lastLink = { id: action.id, time: now };
             return action;
         }
 
@@ -113,7 +122,7 @@
                 if (present.has(peerId)) return flush();
                 const wasEmpty = present.size === 0;
                 if (wasEmpty && loss) {
-                    note('link', 'Reconnected.', now);
+                    linkNote('Reconnected.', now);
                     restoredAt = now;
                     back = { at: now, before: loss.before };
                     loss = null;
@@ -151,7 +160,7 @@
                         back = null;
                         restoredAt = null;
                         loss = { at: now, before };
-                        note('link', 'Connection lost.', now);
+                        linkNote('Connection lost.', now);
                     }
                 }
                 return flush();
@@ -502,7 +511,28 @@
         return count;
     }
 
-    window.transcriptNotes = Object.freeze({ append, placed, remove, removeNote, restore, checkDay, makeNote, collapseRuns });
+    function clearAll() {
+        const list = generalList();
+        if (!list) return 0;
+        let removed = 0;
+        for (const row of Array.from(list.children)) {
+            if (isCollapsibleNote(row) || isGroupToggle(row)) {
+                row.remove();
+                removed++;
+            }
+        }
+        for (const row of Array.from(list.children)) {
+            if (timeOf(row) !== null) fixBefore(list, row, makeDay);
+        }
+        let last = Array.from(list.children).at(-1);
+        while (isDayRow(last)) {
+            last.remove();
+            last = Array.from(list.children).at(-1);
+        }
+        return removed;
+    }
+
+    window.transcriptNotes = Object.freeze({ append, placed, remove, removeNote, restore, clearAll, checkDay, makeNote, collapseRuns });
     // Each minute: a new local day writes the labels again ("Today" becomes "Yesterday").
     setInterval(checkDay, 60 * 1000);
 })();

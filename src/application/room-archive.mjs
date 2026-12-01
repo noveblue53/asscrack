@@ -1042,6 +1042,9 @@ function makeRoomArchive({ dir, protector, limits = null, confirm: confirmOption
         ORDER BY time ASC, rowid ASC`).all(roomId, lo, hi)
         .map(r => ({ id: r.note_id, kind: r.kind, text: r.body, time: r.time }));
     },
+    clearNotes(roomId) {
+      return need().prepare('DELETE FROM room_notes WHERE room_id = ?').run(roomId).changes;
+    },
     roomUsage(roomId) {
       return { ...getRoomUsage(need(), roomId) };
     },

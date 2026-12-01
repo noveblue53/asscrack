@@ -1955,6 +1955,13 @@ handleRoomIpc('asscrack:clear-history', (_event, roomId) => {
     return result;
 });
 
+handleRoomIpc('asscrack:clear-notes', (_event, roomId) => {
+    if (!validRoomId(roomId)) throw new Error('Saved room not found');
+    const result = getSavedRooms().clearNotes(roomId);
+    writeLog('INFO', `Saved room notes cleared (${result?.cleared ?? 0} rows)`);
+    return result;
+});
+
 handleRoomIpc('asscrack:forget-room', (_event, roomId) => {
     if (!validRoomId(roomId)) throw new Error('Saved room not found');
     const active = getSavedRooms().activeInfo()?.roomId === roomId;
