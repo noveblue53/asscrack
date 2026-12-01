@@ -216,6 +216,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     musicFanout = true, musicFanoutOptions = undefined,
     // Piece-based file swarming (set false to emulate legacy peers in tests).
     fileSwarm = true, fileSwarmOptions = undefined,
+    // Monotonic roomCode state v2 (set false to emulate v1.0.10/v1.0.11 peers in tests).
+    roomCodeV2 = true,
     // P9C: the update hub of the app (update-spread.mjs), or null: no update lines.
     updates = null,
     // Profile pictures (avatar.mjs): the picture hub of the app { own(), subscribe(fn) }, or null: no picture lines.
@@ -1188,6 +1190,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         info.voiceShard = control.voiceShard === 1
         info.musicFanout = control.musicFanout === 1
         info.fileSwarm = control.fileSwarm === 1
+        info.roomCodeV2 = control.roomCodeV2 === 1
         if (sessions.get(peerId) === session) helloKnown(peerId, info)
     }
     function helloKnown(peerId, info) {
@@ -1609,7 +1612,7 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         }
         pendingSettled.set(session, new Promise(resolve => { settle = resolve }))
         pendingChats.set(peerId, session)
-        const helloFields = { diag: 1, clock: 1, ...(voiceSharding ? { voiceShard: 1 } : {}), ...(musicFanoutActive ? { musicFanout: 1 } : {}), ...(fileSwarm ? { fileSwarm: 1 } : {}) }
+        const helloFields = { diag: 1, clock: 1, ...(voiceSharding ? { voiceShard: 1 } : {}), ...(musicFanoutActive ? { musicFanout: 1 } : {}), ...(fileSwarm ? { fileSwarm: 1 } : {}), ...(roomCodeV2 ? { roomCodeV2: 1 } : {}) }
         session.send(JSON.stringify(membership ? { type: 'hello', nonce, sid, ...helloFields } : { type: 'hello', name: senderName, nonce, sid, ...helloFields }))
         timer = setTimeout(() => reject(`no valid proof in ${PROOF_TIMEOUT_MS} ms`), PROOF_TIMEOUT_MS)
         session.done.catch(() => {}).finally(() => {
@@ -1620,6 +1623,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             if (!open && admissionRetrySessions.has(session)) retryAfterAdmission(peerId, connection?.remotePeer)
         })
     }
+
+    const shareableRoomCode = (session, rc) => (rc && (rc.seq === undefined || sessionInfo.get(session)?.roomCodeV2 === true)) ? rc : null
 
     // replaced: the old open session that this session replaces (cross race), or undefined.
     function openSession(session, peerId, connection, sendHello, replaced) {
@@ -1635,14 +1640,14 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
             replaced.close()
         }
         const info = sessionInfo.get(session)
-        const helloFields = { diag: 1, clock: 1, ...(voiceSharding ? { voiceShard: 1 } : {}), ...(musicFanoutActive ? { musicFanout: 1 } : {}), ...(fileSwarm ? { fileSwarm: 1 } : {}) }
+        const helloFields = { diag: 1, clock: 1, ...(voiceSharding ? { voiceShard: 1 } : {}), ...(musicFanoutActive ? { musicFanout: 1 } : {}), ...(fileSwarm ? { fileSwarm: 1 } : {}), ...(roomCodeV2 ? { roomCodeV2: 1 } : {}) }
         if (sendHello) session.send(JSON.stringify({ type: 'hello', name: senderName, sid: info?.sid, ...helloFields }))
         channels.opened(peerId)
         const voiceCatalog = voiceChannels.opened()
         if (voiceCatalog && memberAllowed(peerId)) session.send(JSON.stringify(voiceCatalog))
         if (membership && memberAllowed(peerId)) {
             const records = membership.roleRecords()
-            const roomCode = membership.roomCodeState()
+            const roomCode = shareableRoomCode(session, membership.roomCodeState())
             if (records.length > 0 || roomCode) {
                 session.send(JSON.stringify({ type: 'room-roles', v: 1, records, ...(roomCode ? { roomCode } : {}) }))
             }
@@ -2946,9 +2951,12 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                         session.close()
                         continue
                     }
-                    if (rolesChanged && !session.send(JSON.stringify({ type: 'room-roles', v: 1, records: roleRecords,
-                        ...(membership.roomCodeState() ? { roomCode: membership.roomCodeState() } : {}) }))) {
-                        session.close()
+                    if (rolesChanged) {
+                        const rc = shareableRoomCode(session, roomCodeState)
+                        if ((roleRecords.length > 0 || rc) && !session.send(JSON.stringify({ type: 'room-roles', v: 1, records: roleRecords,
+                            ...(rc ? { roomCode: rc } : {}) }))) {
+                            session.close()
+                        }
                     }
                 }
                 if (membership.revoked(membership.id)) {

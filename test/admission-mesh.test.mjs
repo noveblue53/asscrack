@@ -223,3 +223,61 @@ test('127.0.0.1 LAN room: stale reconnecting peer does not overwrite rotated roo
     }
     assert.equal(outcome.result, 'allowed')
 })
+
+test('127.0.0.1: v2 roomCode is withheld from peers without roomCodeV2 capability', { timeout: 15000 }, async t => {
+    const room = `RoomCode v1 compat ${process.pid} ${Math.random()}`
+    const roomKey = newRoomKey()
+    const ownerId = createDeviceIdentity()
+    const legacyId = createDeviceIdentity()
+    const modernId = createDeviceIdentity()
+    const ownerMembership = createRoomMembership({ identity: ownerId, room, roomKey, lan: true })
+    const legacyInvite = ownerMembership.issue(legacyId.id, false)
+    const modernInvite = ownerMembership.issue(modernId.id, false)
+
+    const nodes = new Set()
+    t.after(() => Promise.allSettled([...nodes].map(n => n.stop())))
+    const start = async (membership, name, options = {}) => {
+        const n = await createAsscrackNode({
+            room, roomKey, membership, name, listen: ['/ip4/127.0.0.1/tcp/0'], ...timing,
+            discovery: false, fullNode: false, allowPrivateFullNode: true, knock: true, ...options
+        })
+        nodes.add(n)
+        return n
+    }
+
+    const owner = await start(ownerMembership, 'Mira')
+    owner.roomCode()
+
+    const rawLegacyMembership = restoreRoomMembership({ identity: legacyId, room, roomKey, descriptor: legacyInvite })
+    const legacyMembership = {
+        ...rawLegacyMembership,
+        observeRoomCode: rc => (rc && rc.seq !== undefined ? false : rawLegacyMembership.observeRoomCode(rc))
+    }
+    const legacyPeer = await start(legacyMembership, 'Legacy', { roomCodeV2: false })
+
+    const modernMembership = restoreRoomMembership({ identity: modernId, room, roomKey, descriptor: modernInvite })
+    const modernPeer = await start(modernMembership, 'Modern')
+
+    let legacyLeftOwner = false
+    legacyPeer.events.on('peer-left', ({ peerId }) => {
+        if (peerId === owner.peerId) legacyLeftOwner = true
+    })
+
+    const received = []
+    legacyPeer.events.on('message', msg => received.push(msg.text))
+
+    await legacyPeer.connect(localAddress(owner))
+    await modernPeer.connect(localAddress(owner))
+
+    await waitFor(() => legacyPeer.memberState().admitted && legacyPeer.peers().includes(owner.peerId), 'Legacy connected to owner')
+    await waitFor(() => modernPeer.memberState().admitted && modernPeer.peers().includes(owner.peerId), 'Modern connected to owner')
+
+    const code2 = owner.roomCode({ renew: true })
+    const code2Id = readRoomCode(code2.code).codeId
+    await waitFor(() => modernMembership.roomCodeState()?.id === code2Id && modernMembership.roomCodeState()?.seq === 2, 'Modern received rotated v2 roomCode')
+
+    owner.send('hello legacy')
+    await waitFor(() => received.includes('hello legacy'), 'Legacy received chat message after roomCode renewal')
+    assert.equal(legacyLeftOwner, false)
+    assert.equal(legacyPeer.peers().includes(owner.peerId), true)
+})

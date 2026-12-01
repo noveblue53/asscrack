@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Legacy peer compatibility for v2 room code state** (`src/network/node.mjs`, `test/admission-mesh.test.mjs`):
+  - Added the `roomCodeV2` hello capability flag so nodes only send v2 `roomCode` state (with `seq`) in `room-roles` to peers that advertise `roomCodeV2: 1`, preventing v1.0.10/v1.0.11 peers from rejecting `asscrack-room-code-state/2` and looping every 5 seconds.
+  - Verified (`127.0.0.1`): `node --test test/admission-mesh.test.mjs test/room-roles.test.mjs` (15/15 passed) and `npm test` (1591/1617 passed on low-priority parallel run, 7 timing-sensitive failures; all 5 affected test files passed when re-run directly).
+
 ## 1.0.17 (2026-11-30): Fix window-close crash
 
 Release 1.0.17 is the seventeenth update of 1.0.0.
