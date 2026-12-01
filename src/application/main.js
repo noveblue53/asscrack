@@ -356,6 +356,14 @@ let voiceMonitor = null;
 let node = null;
 let readRoomActivity = () => [];
 const mapTraffic = createMapTraffic();
+let mapTrafficTimer = null;
+
+function stopMapTrafficTimer() {
+    if (mapTrafficTimer !== null) {
+        clearInterval(mapTrafficTimer);
+        mapTrafficTimer = null;
+    }
+}
 
 const roomIpc = createRoomIpc(ipcMain, event => isDesktopFrame(mainWindow, event.sender, event.senderFrame, ROOM_PAGE));
 function handleRoomIpc(channel, handler) {
@@ -1224,6 +1232,7 @@ let onLive = () => {};
 async function startRoom(options, { publicAddress = '', allowUpnp = false, reopen = false, lan = false } = {}) {
     if (loginStarted) throw new Error('Already logged in');
     loginStarted = true;
+    stopMapTrafficTimer();
     mapTraffic.reset();
     try {
         try {
@@ -1424,11 +1433,20 @@ async function startRoom(options, { publicAddress = '', allowUpnp = false, reope
         mapTraffic.recordMusicFrame(data?.origin);
         if (!idlePeer) sendToWindow('asscrack:music-frame', data);
     });
+    onLive('map-traffic', data => mapTraffic.recordPeerTraffic(data?.peerId, data?.edges));
+    stopMapTrafficTimer();
+    mapTrafficTimer = setInterval(() => {
+        if (!node) return;
+        const report = mapTraffic.takeBroadcast(node);
+        if (report) node.broadcastMapTraffic(report);
+    }, 500);
+    mapTrafficTimer.unref?.();
     // P8b: the screen share events (design section 4, IPC).
     forwardScreenEvents(onLive);
     for (const type of EVENTS) {
         onLive(type, data => {
             if (type === 'voice-frame') mapTraffic.recordVoiceFrame(data?.origin);
+            if (type === 'peer-left') mapTraffic.clearPeer(data?.peerId);
             if (type === 'channels') savedRooms?.persistChannels(data.added);
             // G6: the archive gets the signed catalog. The window gets the view only.
             if (type === 'voice-channels') {
@@ -2917,6 +2935,7 @@ function leaveRoom() {
     resetScreen(current);
     leaving = stopNodeWithin(current).then(() => {
         if (node === current) node = null;
+        stopMapTrafficTimer();
         mapTraffic.reset();
         readRoomActivity = () => [];
         receivedFiles.clear();

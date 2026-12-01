@@ -440,10 +440,18 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
     // The last valid links list from each peer with an open session.
     const links = new Map()
     const MAX_LINKS = 256
+    const MAX_MAP_TRANSFER_EDGES = 64
+    const MAP_TRAFFIC_KINDS = new Set(['voice', 'music', 'screen', 'transfer'])
+    const MAX_MAP_TRAFFIC_EDGES = 64
+    const MAP_TRAFFIC_MIN_MS = 200
     // The libp2p connection that carries the chat stream of each session (rule 9).
     const sessionConns = new Map()
     // The kinds of the last valid links line from each peer (rule 8).
     const linkKinds = new Map()
+    const ownTransfers = new Map()
+    const peerTransfers = new Map()
+    let lastOwnTransfersJson = '[]'
+    const peerTrafficAt = new Map()
     // The full-node state that each peer sent in its node line (rule 6).
     const peerFull = new Map()
     const endingReservations = new Set()
@@ -556,16 +564,89 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         return kinds
     }
 
+    function validTransferEdges(edges) {
+        if (!Array.isArray(edges) || edges.length > MAX_MAP_TRANSFER_EDGES) return null
+        const seen = new Set()
+        const out = []
+        for (const item of edges) {
+            if (!item || typeof item !== 'object') return null
+            const from = item.from
+            const to = item.to
+            if (typeof from !== 'string' || from.length < 1 || from.length > 128) return null
+            if (typeof to !== 'string' || to.length < 1 || to.length > 128 || from === to) return null
+            const swarm = item.swarm === true
+            const key = `${from}|${to}|${swarm ? 1 : 0}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            out.push({ from, to, swarm })
+        }
+        return out
+    }
+
+    function mergeTransferEdgeLists(lists) {
+        const byPair = new Map()
+        for (const list of lists) {
+            if (!Array.isArray(list)) continue
+            for (const edge of list) {
+                const pair = `${edge.from}|${edge.to}`
+                const prev = byPair.get(pair)
+                if (!prev || (!prev.swarm && edge.swarm)) {
+                    byPair.set(pair, { from: edge.from, to: edge.to, swarm: edge.swarm === true })
+                }
+            }
+        }
+        return [...byPair.values()]
+            .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : 0))
+            .slice(0, MAX_MAP_TRANSFER_EDGES)
+    }
+
+    function ownTransferEdges() {
+        return mergeTransferEdgeLists(ownTransfers.values())
+    }
+
+    function syncOwnTransfers() {
+        const edges = ownTransferEdges()
+        const json = JSON.stringify(edges)
+        if (json === lastOwnTransfersJson) return
+        lastOwnTransfersJson = json
+        const line = JSON.stringify({ type: 'map-transfers', edges })
+        for (const [peerId, session] of sessions) {
+            if (memberAllowed(peerId)) session.send(line)
+        }
+        emitTopology()
+    }
+
+    function validTrafficEdges(edges) {
+        if (!Array.isArray(edges) || edges.length > MAX_MAP_TRAFFIC_EDGES) return null
+        const out = []
+        for (const item of edges) {
+            if (!item || typeof item !== 'object') return null
+            if (!MAP_TRAFFIC_KINDS.has(item.kind)) return null
+            const from = item.from
+            const to = item.to
+            if (typeof from !== 'string' || from.length < 1 || from.length > 128) return null
+            if (typeof to !== 'string' || to.length < 1 || to.length > 128 || from === to) return null
+            const count = Math.floor(Number(item.count))
+            if (!Number.isFinite(count) || count <= 0) return null
+            out.push({ kind: item.kind, from, to, count })
+        }
+        return out
+    }
+
     function topology() {
         const all = { [selfId]: [...sessions.keys()] }
         const kinds = { [selfId]: selfKinds() }
+        const transferLists = [ownTransferEdges()]
         for (const [peerId, list] of links) {
             if (!sessions.has(peerId)) continue
             all[peerId] = [...list]
             kinds[peerId] = { ...(linkKinds.get(peerId) ?? {}) }
         }
+        for (const [peerId, list] of peerTransfers) {
+            if (sessions.has(peerId)) transferLists.push(list)
+        }
         return { self: selfId, links: all, kinds, selfIdle, idlePeers: [...idlePeers], screenEdges: screen.screenEdges(),
-            musicEdges: musicTree ? musicTree.musicEdges() : [] }
+            musicEdges: musicTree ? musicTree.musicEdges() : [], transferEdges: mergeTransferEdgeLists(transferLists) }
     }
 
     function emitTopology() {
@@ -1119,6 +1200,32 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         peerDevice: peerId => (membership && memberAllowed(peerId) ? memberPeers.get(peerId)?.deviceId ?? null : null)
     })
 
+    events.on('file-progress', data => {
+        if (!data || diag.isDiagOffer(data.offerId)) return
+        if ((data.direction !== 'send' && data.direction !== 'receive') || typeof data.offerId !== 'string' || typeof data.peerId !== 'string') return
+        const key = `${data.direction}|${data.offerId}|${data.peerId}`
+        const edges = []
+        if (data.direction === 'receive' && data.swarmed === true && data.seederBytes && typeof data.seederBytes === 'object') {
+            for (const seederId of Object.keys(data.seederBytes)) {
+                if (typeof seederId === 'string' && seederId && seederId.length <= 128 && seederId !== selfId) {
+                    edges.push({ from: seederId, to: selfId, swarm: true })
+                }
+            }
+        } else if (data.peerId && data.peerId.length <= 128 && data.peerId !== selfId) {
+            edges.push(data.direction === 'send' ? { from: selfId, to: data.peerId, swarm: false } : { from: data.peerId, to: selfId, swarm: false })
+        }
+        if (edges.length > 0) ownTransfers.set(key, edges)
+        else ownTransfers.delete(key)
+        syncOwnTransfers()
+    })
+    for (const ev of ['file-done', 'file-failed', 'file-cancelled', 'file-paused']) {
+        events.on(ev, data => {
+            if (!data || (data.direction !== 'send' && data.direction !== 'receive') || typeof data.offerId !== 'string' || typeof data.peerId !== 'string') return
+            const key = `${data.direction}|${data.offerId}|${data.peerId}`
+            if (ownTransfers.delete(key)) syncOwnTransfers()
+        })
+    }
+
     // Screen share (P8): the protocol and the rate control are in screen-share.mjs and screen-rate.mjs.
     let screenAudio = null
     const screen = createScreenShare({
@@ -1572,6 +1679,26 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                         if (sessions.get(peerId) === session) screen.handleFanoutLine(peerId, control)
                     } else if (control.type === 'music-fanout') {
                         if (sessions.get(peerId) === session && musicFanoutActive) musicTree.handleLine(peerId, control)
+                    } else if (control.type === 'map-transfers') {
+                        if (sessions.get(peerId) === session && memberAllowed(peerId)) {
+                            const edges = validTransferEdges(control.edges)
+                            if (edges) {
+                                const prev = peerTransfers.get(peerId) ?? []
+                                if (JSON.stringify(prev) !== JSON.stringify(edges)) {
+                                    if (edges.length > 0) peerTransfers.set(peerId, edges)
+                                    else peerTransfers.delete(peerId)
+                                    emitTopology()
+                                }
+                            }
+                        }
+                    } else if (control.type === 'map-traffic') {
+                        if (sessions.get(peerId) === session && memberAllowed(peerId)) {
+                            const now = Date.now()
+                            if (now - (peerTrafficAt.get(peerId) ?? 0) < MAP_TRAFFIC_MIN_MS) return
+                            peerTrafficAt.set(peerId, now)
+                            const edges = validTrafficEdges(control.edges)
+                            if (edges && edges.length > 0) events.emit('map-traffic', { peerId, edges })
+                        }
                     } else if (control.type === 'typing') {
                         if (sessions.get(peerId) === session && control.v === 1 && typeof control.active === 'boolean') {
                             typing.received(peerId, control.active)
@@ -1692,8 +1819,12 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         reactions.opened(peerId)
         wordle.opened(peerId)
         music.opened(peerId)
+        if (musicFanoutActive) musicTree.opened(peerId)
         screen.opened(peerId)
         broadcastLinks()
+        if (lastOwnTransfersJson !== '[]' && memberAllowed(peerId)) {
+            session.send(JSON.stringify({ type: 'map-transfers', edges: ownTransferEdges() }))
+        }
         emitTopology()
         checkFullNode(peerId)
         session.done.catch(() => {}).finally(async () => {
@@ -1750,6 +1881,27 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 screen.peerLeft(peerId)
                 screenAudio.peerLeft(peerId)
                 links.delete(peerId)
+                peerTransfers.delete(peerId)
+                peerTrafficAt.delete(peerId)
+                const suffix = `|${peerId}`
+                let ownChanged = false
+                for (const key of [...ownTransfers.keys()]) {
+                    if (key.endsWith(suffix)) {
+                        ownTransfers.delete(key)
+                        ownChanged = true
+                    }
+                }
+                if (ownChanged) {
+                    const edges = ownTransferEdges()
+                    const json = JSON.stringify(edges)
+                    if (json !== lastOwnTransfersJson) {
+                        lastOwnTransfersJson = json
+                        const line = JSON.stringify({ type: 'map-transfers', edges })
+                        for (const [otherId, otherSession] of sessions) {
+                            if (memberAllowed(otherId)) otherSession.send(line)
+                        }
+                    }
+                }
                 broadcastLinks()
                 emitTopology()
                 // A closed session must open again, for example through another relay when its relay stopped.
@@ -3347,6 +3499,16 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         setSwarmSeeding: enabled => { files.setSwarmSeeding(enabled); shelf.notifyChanged?.() },
         setSwarmSeedCap: cap => files.setSwarmSeedCap(cap),
         swarmStatus: () => files.swarmStatus(),
+        broadcastMapTraffic(edges) {
+            const clean = validTrafficEdges(edges)
+            if (!clean || clean.length === 0) return false
+            const line = JSON.stringify({ type: 'map-traffic', edges: clean })
+            let sent = false
+            for (const [peerId, session] of sessions) {
+                if (memberAllowed(peerId) && session.send(line)) sent = true
+            }
+            return sent
+        },
         ...screen.api,
         ...screenAudio.api,
         screenAudioStats: screenAudio.stats,

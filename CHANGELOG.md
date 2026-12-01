@@ -9,6 +9,12 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Globally synced network map** (`src/network/music-tree.mjs`, `src/network/node.mjs`, `src/application/map-traffic.mjs`, `src/application/main.js`, `src/application/renderer.js`, `test/map-traffic.test.mjs`, `test/music-tree.test.mjs`, `test/map-sync.test.mjs`):
+  - Synced active file transfer edges (`map-transfers` control line and `topology().transferEdges`) across all connected room peers, and merged remote transfer edges in `renderer.js`.
+  - Delivered `music-fanout` `tree` snapshots to non-tuned-in and late-joining peers (`musicTree.opened(peerId)`) and preserved `musicEdges` when toggling tune-in while the same DJ is active.
+  - Added periodic `map-traffic` broadcasts (`node.broadcastMapTraffic`, `mapTraffic.takeBroadcast`, `mapTraffic.recordPeerTraffic` with 4 s TTL) so live traffic pulses for voice, music, screen share, and file transfers appear room-wide.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/map-traffic.test.mjs test/music-tree.test.mjs test/nodemap.test.mjs test/map-sync.test.mjs test/file-credit.test.mjs` (21/21 passed), `npm test` (1602/1623 passed, 18 skipped, 3 timing-sensitive failures in `test/music-relay.test.mjs` and `test/upnp.test.mjs` under low-priority parallel load; 31/31 passed when re-run directly), and `node tools/app-smoke-check.mjs` (0 errors).
+
 ## 1.0.18 (2026-11-30): Legacy peer room-code compatibility and connection-update cleanup
 
 Release 1.0.18 is the eighteenth update of 1.0.0.
