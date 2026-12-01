@@ -9,6 +9,11 @@ Each result has one of these labels:
 
 ## Unreleased
 
+- **Screen share low-FPS bitrate starvation fix and capture/encoder diagnostics** (`src/application/screen-share.js`, `src/network/screen-rate.mjs`, `src/network/screen-share.mjs`, `src/application/diag-events.mjs`, `src/application/journal.mjs`, `test/screen-ui.test.mjs`, `test/diag-screen.test.mjs`):
+  - Lowered the `measuredFps` still-picture floor in `screen-share.js` from `tier.fps / 3` to `5` fps (`MIN_MEASURED_FPS`) so 10–19 fps captures on 60 fps presets adapt encoder `framerate` instead of snapping back to 60 fps and starving per-frame bitrate.
+  - Added `captured` frame reporting (`capFps`) and per-tier encoder drop / p95 encode time (`encDrops`, `encP95Ms`) to `reportScreenEncoder`, `screen-rate.mjs`, `screen-share.mjs`, `diag-events.mjs`, and `journal.mjs`.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/screen-ui.test.mjs test/screen-rate.test.mjs test/diag-screen.test.mjs` (56/56 passed), `npm test` (1601/1620 passed, 18 skipped, 1 timing-sensitive failure in `test/room-membership.test.mjs` under low-priority parallel load; 1/1 passed when re-run directly), and `node tools/app-smoke-check.mjs` (0 errors).
+
 ## 1.0.18 (2026-11-30): Legacy peer room-code compatibility and connection-update cleanup
 
 Release 1.0.18 is the eighteenth update of 1.0.0.

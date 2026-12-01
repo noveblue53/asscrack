@@ -605,12 +605,20 @@ test('E6a (B16): the encoder gets the measured frame rate of the capture; a stil
     assert.deepEqual([...rates()], [60], 'a capture at the frame rate of the preset: no new configuration');
     await capture(40, 6);
     assert.ok(Math.abs(rates().at(-1) - 40) <= 2, `40 frames each second: ${rates()}`);
+    await capture(15, 6);
+    assert.ok(Math.abs(rates().at(-1) - 15) <= 2, `15 frames each second on 60 fps preset: ${rates()}`);
+    await capture(10, 6);
+    assert.ok(Math.abs(rates().at(-1) - 10) <= 2, `10 frames each second on 60 fps preset: ${rates()}`);
     await capture(60, 6);
     assert.equal(rates().at(-1), 60, `back to 60: ${rates()}`);
     await capture(4, 6);
     assert.equal(rates().at(-1), 60, `a still picture: ${rates()}`);
     assert.equal(f.encoders.length, 1, 'no new encoder');
     assert.ok(f.encoders[0].configs.every(c => c.bitrateMode === 'constant'));
+    const reports = names(f.calls, 'reportScreenEncoder').map(c => c.args[0]);
+    assert.ok(reports.length > 0 && reports.every(r => Number.isInteger(r.captured) && r.captured >= 0),
+        'reportScreenEncoder includes captured frame count');
+    assert.ok(reports.some(r => r.captured > 0), 'reportScreenEncoder reports non-zero captured frames');
 });
 
 test('W4: a keyframe request with an old kept frame encodes it at once, and a refresh tick encodes it again', async () => {

@@ -30,6 +30,7 @@
     const RECONFIGURE_CHANGE = 0.05; // E6
     const FPS_WINDOW_MS = 2000; // E6a
     const FPS_CHANGE = 0.05; // E6a
+    const MIN_MEASURED_FPS = 5; // E6a: 4 fps or lower is a still picture; 5+ fps adapts encodeFps.
     const QUEUE_LIMIT = 2; // E4
     const REPORT_MS = 500; // E11
     const MAX_REPORT_TIERS = 4;
@@ -264,7 +265,7 @@
         lastTrack = track;
         const audioMode = audioInfo.audioMode ?? 'none';
         share = { track, stream: audioInfo.stream ?? null, name: String(name ?? ''), quality, shareId, startAt, tiers: new Map(), kept: null,
-            lastReportAt: startAt, capture: { width: settings.width ?? null, height: settings.height ?? null, fps: settings.frameRate ?? null },
+            lastReportAt: startAt, capturedReport: 0, capture: { width: settings.width ?? null, height: settings.height ?? null, fps: settings.frameRate ?? null },
             reader: null, guarded, paused: false, frameSize: null, audioMode, audioWarning: audioInfo.audioWarning ?? null };
         const current = share;
         if (audioMode !== 'none') window.screenAudio?.startCapture?.({ mode: audioMode, stream: current.stream });
@@ -360,7 +361,7 @@
     }
     // E6a (B16): the encoder gives each frame bitrate / framerate. A capture below the frame rate of the preset (a game
     // at 40 frames each second) thus leaves a part of the bitrate, and rule A2 stops the rate. The encoder gets the measured
-    // frame rate. A capture below a third of the preset is a still picture: it keeps the frame rate of the preset.
+    // frame rate. A capture below MIN_MEASURED_FPS (5 fps) is a still picture: it keeps the frame rate of the preset.
     function measuredFps(tier, t) {
         const times = tier.slotTimes;
         while (times.length && t - times[0] > FPS_WINDOW_MS) times.shift();
@@ -368,7 +369,7 @@
         // Not a full window (the start, or after a pause): no change.
         if (span < 0.9 * FPS_WINDOW_MS) return tier.encodeFps ?? tier.fps;
         const fps = (times.length - 1) * 1000 / span;
-        return fps < tier.fps / 3 || fps > 0.9 * tier.fps ? tier.fps : Math.round(fps);
+        return fps < MIN_MEASURED_FPS || fps > 0.9 * tier.fps ? tier.fps : Math.round(fps);
     }
     // B16: bitrateMode 'constant'. With the default ('variable'), a VP8 encoder that gets a higher bitrate with configure()
     // keeps about the old picture quality: 12 Mbit/s asked, 4.8 Mbit/s sent (busy) or 1.1 (calm). Rule A2 then sees a low use.
@@ -480,6 +481,7 @@
         const current = share;
         const t = clock();
         totals.captured++;
+        current.capturedReport++;
         current.frameSize = { width: frame.displayWidth || frame.codedWidth, height: frame.displayHeight || frame.codedHeight };
         // 1.0.4: a paused share drops the captured frame. A tier that wants a keyframe gets the "Paused" picture.
         if (current.paused) {
@@ -600,8 +602,10 @@
             tier.encodeTimes = [];
             return entry;
         });
+        const captured = current.capturedReport;
+        current.capturedReport = 0;
         totals.reports++;
-        api.reportScreenEncoder({ tiers });
+        api.reportScreenEncoder({ captured, tiers });
     }
 
     // The screen-encoder event: the active tiers, the keyframe requests and the refresh ticks (rules E1, E2, E5).

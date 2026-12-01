@@ -60,6 +60,12 @@ test('127.0.0.1: the journal of the sharer has each tier change with its reason 
     let n = 0
     const frames = setInterval(() => {
         for (const tier of tiers.keys()) A.sendScreenFrame({ tier, key: n === 0, timestampMs: n * 66, data: randomBytes(800) })
+        if (n % 5 === 0) {
+            A.reportScreenEncoder({
+                captured: 10,
+                tiers: [...tiers.keys()].map(tier => ({ tier, slots: 10, skipped: 0, dropped: 1, encodeP95Ms: 12 }))
+            })
+        }
         n++
     }, 66)
     t.after(() => clearInterval(frames))
@@ -100,6 +106,9 @@ test('127.0.0.1: the journal of the sharer has each tier change with its reason 
         assert.equal(typeof line.circuit, 'boolean')
     }
     assert.ok(stats.some(line => Number.isInteger(line.fps) && line.fps > 0), 'the frames each second of the stream')
+    assert.ok(stats.some(line => Number.isInteger(line.capFps) && line.capFps > 0), 'the capture frames each second')
+    assert.ok(stats.some(line => Number.isInteger(line.encDrops) && line.encDrops > 0), 'the encoder drop count')
+    assert.ok(stats.some(line => Number.isInteger(line.encP95Ms) && line.encP95Ms === 12), 'the encoder p95 time')
     assert.ok(n > 20, `frames sent ${n}`)
     assert.ok(lines.length < 30, `no line for each frame (${lines.length} screen lines for ${n} frames)`)
 })

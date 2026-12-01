@@ -352,6 +352,10 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
         if (history.length > end) events.emit('screen-diag', { kind: 'skipped', shareId: share.shareId, count: history.length - end })
         share.diagAt = history.length
         const stats = share.rate.stats()
+        const lastCap = share.diagCaptured
+        const capMs = lastCap ? t - lastCap.t : 0
+        const capFps = capMs > 0 ? Math.round((stats.capturedFrames - lastCap.frames) * 1000 / capMs) : undefined
+        share.diagCaptured = { t, frames: stats.capturedFrames }
         // B16: the stream of each tier since the last tick.
         const streams = new Map()
         for (const tier of stats.tiers) {
@@ -359,6 +363,7 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
             const ms = last ? t - last.t : 0
             streams.set(tier.tier, { t, frames: tier.frames, bitrate: tier.bitrate, usePct: Math.round(tier.usage * 100),
                 skipPct: Math.round(tier.skipRatio * 100), width: tier.width, height: tier.height,
+                encDrops: tier.encDropped, encP95Ms: Number.isFinite(tier.encodeP95Ms) ? tier.encodeP95Ms : undefined,
                 fps: ms > 0 ? Math.round((tier.frames - last.frames) * 1000 / ms) : undefined })
         }
         share.diagTiers = streams
@@ -367,7 +372,8 @@ export function createScreenShare({ libp2p, selfId, events, allowed, connectionF
             events.emit('screen-diag', { kind: 'stats', shareId: share.shareId, peerId: v.peerId, tierId: v.tier, slow: v.slow,
                 circuit: v.circuit, rate: v.rate, target: v.target, excessMs: v.excessMs, drops: v.dropped, kframes: v.keyframes,
                 congestions: v.congestions, queueBytes: v.queueBytes, cap: stats.cap,
-                bitrate: s?.bitrate, usePct: s?.usePct, skipPct: s?.skipPct, fps: s?.fps, width: s?.width, height: s?.height })
+                bitrate: s?.bitrate, usePct: s?.usePct, skipPct: s?.skipPct, fps: s?.fps, capFps,
+                encDrops: s?.encDrops, encP95Ms: s?.encP95Ms, width: s?.width, height: s?.height })
         }
     }
 
