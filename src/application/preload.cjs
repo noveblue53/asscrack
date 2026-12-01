@@ -133,6 +133,7 @@ contextBridge.exposeInMainWorld('asscrack', {
     setKeepHistory: (roomId, on) => ipcRenderer.invoke('asscrack:set-keep-history', String(roomId), on === true),
     setSavedRoomName: (roomId, name) => ipcRenderer.invoke('asscrack:saved-room-name', String(roomId), String(name)),
     clearHistory: roomId => ipcRenderer.invoke('asscrack:clear-history', String(roomId)),
+    clearNotes: roomId => ipcRenderer.invoke('asscrack:clear-notes', String(roomId)),
     forgetRoom: roomId => ipcRenderer.invoke('asscrack:forget-room', String(roomId)),
     onLineSaved: listen('asscrack:line-saved'),
     onSaveFailed: listen('asscrack:save-failed'),

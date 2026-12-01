@@ -18,6 +18,7 @@
     const roomKeepHistory = document.getElementById('room-keep-history');
     const historyState = document.getElementById('history-state');
     const clearButton = document.getElementById('clear-history');
+    const clearNotesButton = document.getElementById('clear-notes');
     const clearConfirm = document.getElementById('clear-confirm');
     const clearYes = document.getElementById('clear-confirm-yes');
     const clearNo = document.getElementById('clear-confirm-no');
@@ -442,6 +443,20 @@
             showStatusError(`Couldn't delete history: ${errText(err)}`);
         } finally {
             clearYes.disabled = false;
+        }
+    });
+
+    clearNotesButton?.addEventListener('click', async () => {
+        if (!openRoomId) return;
+        clearNotesButton.disabled = true;
+        try {
+            await api.clearNotes(openRoomId);
+            window.transcriptNotes?.clearAll();
+            status.textContent = 'Cleared connection updates.';
+        } catch (err) {
+            showStatusError(`Couldn't clear connection updates: ${errText(err)}`);
+        } finally {
+            clearNotesButton.disabled = false;
         }
     });
 

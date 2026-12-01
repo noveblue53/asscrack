@@ -244,6 +244,20 @@ test('Clear history and Forget remove the presence lines', t => {
     assert.deepEqual(a.listNotes(roomId), [], 'Forget removed the lines');
 });
 
+test('clearNotes removes only room_notes for the target room and preserves messages', t => {
+    const { a, roomId } = tempArchive(t);
+    const other = a.saveRoom({ name: 'other', roomKey: Buffer.alloc(32, 3), keepHistory: true }).roomId;
+    a.addMessage(roomId, { id: 'm1', from: 'Bob', text: 'hi', time: 2000, source: 'live', peerId: 'peer-bob' });
+    a.addNote(roomId, note('n1', 1000, 'Connection lost.', 'link'));
+    a.addNote(roomId, note('n2', 3000, 'Reconnected.', 'link'));
+    a.addNote(other, note('o1', 1000, 'Other room.', 'link'));
+
+    assert.equal(a.clearNotes(roomId), 2);
+    assert.deepEqual(a.listNotes(roomId), []);
+    assert.equal(a.listNotes(other).length, 1);
+    assert.equal(a.listMessages(roomId).length, 1);
+});
+
 test('saved-rooms.mjs saves a note only for the open room that keeps history', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'presence-saved-'));
     const rooms = createSavedRooms({ dir, protector });

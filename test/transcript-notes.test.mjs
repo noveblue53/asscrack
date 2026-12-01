@@ -345,3 +345,55 @@ test('presence collapsing: restore collapses runs per day and respects chat mess
     assert.equal(toggles[1].textContent, '▸ 3 connection updates · 00:11–00:36');
     assert.equal(list.querySelectorAll('.note.note-folded').length, 6);
 });
+
+test('rapid Connection lost / Reconnected flaps within 60 s replace the previous link note', () => {
+    let seq = 0;
+    const roster = createRoster({ makeId: () => `id-${++seq}` });
+    roster.joined('peer-a', T0, 'Alice');
+
+    const lost1 = roster.left('peer-a', false, T0 + 1000).filter(a => a.type === 'note');
+    assert.equal(lost1.length, 1);
+    assert.equal(lost1[0].text, 'Connection lost.');
+    assert.equal(lost1[0].replaces, null);
+
+    const back1 = roster.joined('peer-a', T0 + 6000).filter(a => a.type === 'note');
+    assert.equal(back1.length, 1);
+    assert.equal(back1[0].text, 'Reconnected.');
+    assert.equal(back1[0].replaces, lost1[0].id);
+
+    const lost2 = roster.left('peer-a', false, T0 + 11000).filter(a => a.type === 'note');
+    assert.equal(lost2.length, 1);
+    assert.equal(lost2[0].text, 'Connection lost.');
+    assert.equal(lost2[0].replaces, back1[0].id);
+
+    // After > 60 s, a new link note does not replace the older one.
+    const back2 = roster.joined('peer-a', T0 + 80000).filter(a => a.type === 'note');
+    assert.equal(back2.length, 1);
+    assert.equal(back2[0].text, 'Reconnected.');
+    assert.equal(back2[0].replaces, null);
+});
+
+test('clearAll removes presence/link notes and toggles while preserving messages and offer notes', () => {
+    const { document, notesDom, list } = loadNotesDom(day(26, 12, 0));
+    const msg = document.createElement('li');
+    msg.dataset.id = 'm1';
+    msg.dataset.time = String(day(25, 22, 20));
+    list.appendChild(msg);
+    notesDom.placed(list, msg);
+
+    notesDom.append('presence', 'laptop joined.', day(25, 21, 56), 'general', 'a1');
+    notesDom.append('link', 'Connection lost.', day(25, 21, 58), 'general', 'a2');
+    notesDom.append('link', 'Reconnected.', day(25, 22, 5), 'general', 'a3');
+    notesDom.append('offer', 'You offered file.png.', day(25, 22, 25), 'general');
+    notesDom.append('presence', 'laptop lost.', day(26, 0, 16), 'general', 'b1');
+
+    const removed = notesDom.clearAll();
+    assert.equal(removed, 5); // 4 collapsible notes + 1 group toggle
+    assert.equal(list.querySelector('.note-group-toggle'), null);
+    assert.equal(list.querySelector('[data-kind="presence"]'), null);
+    assert.equal(list.querySelector('[data-kind="link"]'), null);
+    assert.ok(list.querySelector('[data-id="m1"]'));
+    assert.ok(list.querySelector('[data-kind="offer"]'));
+    // Day 26 has no remaining timed rows, so its day header is removed; day 25 remains.
+    assert.equal(list.querySelectorAll('[data-kind="day"]').length, 1);
+});

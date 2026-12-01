@@ -398,6 +398,15 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
         return { cleared: ids.length };
     }
 
+    function clearNotes(roomId) {
+        const a = ensure();
+        if (!a || a.state().state !== 'open') throw new Error('room archive is not open');
+        if (typeof roomId !== 'string') throw new Error('bad room ID');
+        const cleared = a.clearNotes(roomId);
+        log('INFO', `Saved room notes cleared: ${cleared} rows`);
+        return { cleared };
+    }
+
     function forget(roomId) {
         if (active && active.roomId === roomId) throw new Error('room is open');
         const a = ensure();
@@ -529,7 +538,7 @@ export function createSavedRooms({ dir, protector, log = () => {}, backend = nul
     }
 
     return {
-        open, notes, saveNote, rememberDownload, getDownload, rememberThumbnail, getThumbnail, clearThumbnails, messageCard, ownCard, status, unlock, lines, getRoom, loadChannels, persistChannels, loadVoiceChannels, persistVoiceChannels, prepareReplay, releaseReplay, afterLogin, recordSend, recordEdit, recordDelete, attachNode, setKeepHistory, setUserName, clear, forget, activeInfo,
+        open, notes, saveNote, rememberDownload, getDownload, rememberThumbnail, getThumbnail, clearThumbnails, messageCard, ownCard, status, unlock, lines, getRoom, loadChannels, persistChannels, loadVoiceChannels, persistVoiceChannels, prepareReplay, releaseReplay, afterLogin, recordSend, recordEdit, recordDelete, attachNode, setKeepHistory, setUserName, clear, clearNotes, forget, activeInfo,
         deviceIdentity, isProtectedRoom, persistMembership, leave, close, active: () => active, friendArchive, isFriendRoom
     };
 }

@@ -12,6 +12,10 @@ Each result has one of these labels:
 - **Legacy peer compatibility for v2 room code state** (`src/network/node.mjs`, `test/admission-mesh.test.mjs`):
   - Added the `roomCodeV2` hello capability flag so nodes only send v2 `roomCode` state (with `seq`) in `room-roles` to peers that advertise `roomCodeV2: 1`, preventing v1.0.10/v1.0.11 peers from rejecting `asscrack-room-code-state/2` and looping every 5 seconds.
   - Verified (`127.0.0.1`): `node --test test/admission-mesh.test.mjs test/room-roles.test.mjs` (15/15 passed) and `npm test` (1591/1617 passed on low-priority parallel run, 7 timing-sensitive failures; all 5 affected test files passed when re-run directly).
+- **Connection update deduplication and clear button** (`src/application/transcript-notes.js`, `src/application/room-archive.mjs`, `src/application/saved-rooms.mjs`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/index.html`, `src/application/saved-rooms-ui.js`, `test/transcript-notes.test.mjs`, `test/presence-lines.test.mjs`):
+  - Rapid `Connection lost.` / `Reconnected.` link notes within 60 s now replace the previous link note instead of flooding the transcript and archive.
+  - Added a **Clear connection updates** button in **Room ▾ → History** (`clearNotes` / `transcriptNotes.clearAll()`) to remove saved presence and link notes without deleting chat messages.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/transcript-notes.test.mjs test/presence-lines.test.mjs` (35/35 passed) and `node tools/app-smoke-check.mjs` (clean start, 0 errors).
 
 ## 1.0.17 (2026-11-30): Fix window-close crash
 
