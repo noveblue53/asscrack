@@ -266,4 +266,40 @@ describe('createMusicTree unit tests', () => {
         assert.equal(ctxDj.tree.stats().children.length, 0)
         ctxDj.tree.stop()
     })
+
+    test('non-tuned-in peers receive musicEdges and late-joining peers receive tree via opened()', async () => {
+        const ctxDj = makeTree({ selfId: 'D', musicFanoutOptions: { maxDirectListeners: 1, defaultMaxChildren: 2 } })
+        ctxDj.tree.djChanged('D', 'general')
+        ctxDj.tree.handleLine('A', { type: 'music-fanout', v: 1, op: 'join', channel: 'general', maxChildren: 2 })
+        await flush()
+        assert.deepEqual(ctxDj.tree.musicEdges(), [{ from: 'D', to: 'A', dj: 'D' }])
+
+        // Non-tuned-in peer B (channel: null) still accepts op: 'tree' from activeDj and keeps edges on tune-in toggle.
+        const ctxB = makeTree({ selfId: 'B', inVoice: false, selfChannel: null })
+        ctxB.tree.djChanged('D', null)
+        ctxB.tree.handleLine('D', {
+            type: 'music-fanout',
+            v: 1,
+            op: 'tree',
+            channel: 'general',
+            dj: 'D',
+            edges: [{ from: 'D', to: 'A', dj: 'D' }]
+        })
+        assert.deepEqual(ctxB.tree.musicEdges(), [{ from: 'D', to: 'A', dj: 'D' }])
+
+        // Toggling tune-in while DJ stays D preserves latestEdges.
+        ctxB.tree.djChanged('D', 'general')
+        assert.deepEqual(ctxB.tree.musicEdges(), [{ from: 'D', to: 'A', dj: 'D' }])
+        ctxB.tree.djChanged(null, null)
+        assert.deepEqual(ctxB.tree.musicEdges(), [])
+        ctxB.tree.stop()
+
+        // Late-joining peer C receives current tree via opened('C').
+        ctxDj.sent.length = 0
+        ctxDj.tree.opened('C')
+        const treeLine = ctxDj.sent.find(m => m.to === 'C' && m.line.op === 'tree')
+        assert.ok(treeLine, 'DJ sends tree snapshot on opened()')
+        assert.deepEqual(treeLine.line.edges, [{ from: 'D', to: 'A', dj: 'D' }])
+        ctxDj.tree.stop()
+    })
 })

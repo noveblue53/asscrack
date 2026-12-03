@@ -121,3 +121,63 @@ test('map-traffic tracks per-seeder swarm progress and swarmStatus upload/downlo
     assert.equal(byKeyDone.has('transfer|peer-c|peer-a'), false)
     assert.equal(byKeyDone.get('transfer|peer-a|peer-d'), 8192)
 })
+
+test('map-traffic merges remote peerTraffic with TTL, clearPeer, and takeBroadcast', () => {
+    const traffic = createMapTraffic()
+    traffic.recordVoiceFrame('peer-b')
+    traffic.recordVoiceFrame('peer-b')
+
+    const node = {
+        peerId: 'peer-a',
+        host: () => 'peer-h',
+        voiceStats: () => ({ seq: 10, streams: 1, forwardedTo: {} }),
+        musicStats: () => null,
+        musicTreeStats: () => ({ parent: 'peer-d', received: 14 }),
+        screenStats: () => ({
+            hubs: [{ peerId: 'peer-s', parentPeerId: 'peer-r', frames: 9 }]
+        }),
+        activeTransfers: () => 0
+    }
+
+    // Without remote host report, snapshot keeps local voiceIn fallback (peer-b -> peer-a).
+    const snapLocal = traffic.snapshot(node, 1000)
+    const localMap = new Map(snapLocal.edges.map(e => [`${e.kind}|${e.from}|${e.to}`, e.count]))
+    assert.equal(localMap.get('voice|peer-b|peer-a'), 2)
+    assert.equal(localMap.get('music|peer-d|peer-a'), 14)
+    assert.equal(localMap.get('screen|peer-r|peer-a'), 9)
+
+    // takeBroadcast omits relayed voiceIn (peer-b -> peer-a when host is peer-h) and returns deltas only.
+    const report1 = traffic.takeBroadcast(node)
+    const reportMap1 = new Map(report1.map(e => [`${e.kind}|${e.from}|${e.to}`, e.count]))
+    assert.equal(reportMap1.has('voice|peer-b|peer-a'), false)
+    assert.equal(reportMap1.get('voice|peer-a|peer-h'), 10)
+    assert.equal(reportMap1.get('music|peer-d|peer-a'), 14)
+    assert.equal(reportMap1.get('screen|peer-r|peer-a'), 9)
+    assert.equal(traffic.takeBroadcast(node), null)
+
+    // Remote host traffic suppresses phantom relayed voiceIn and merges remote edges with max.
+    traffic.recordPeerTraffic('peer-h', [
+        { kind: 'voice', from: 'peer-h', to: 'peer-a', count: 25 },
+        { kind: 'voice', from: 'peer-b', to: 'peer-h', count: 25 }
+    ], 1500)
+    traffic.recordPeerTraffic('peer-x', [
+        { kind: 'transfer', from: 'peer-x', to: 'peer-y', count: 4096 }
+    ], 1500)
+
+    const snapMerged = traffic.snapshot(node, 2000)
+    const mergedMap = new Map(snapMerged.edges.map(e => [`${e.kind}|${e.from}|${e.to}`, e.count]))
+    assert.equal(mergedMap.has('voice|peer-b|peer-a'), false)
+    assert.equal(mergedMap.get('voice|peer-h|peer-a'), 25)
+    assert.equal(mergedMap.get('voice|peer-b|peer-h'), 25)
+    assert.equal(mergedMap.get('transfer|peer-x|peer-y'), 4096)
+
+    // clearPeer removes that peer immediately; TTL expires old entries.
+    traffic.clearPeer('peer-x')
+    const snapCleared = traffic.snapshot(node, 2100)
+    assert.equal(snapCleared.edges.some(e => e.kind === 'transfer' && e.from === 'peer-x'), false)
+
+    const snapExpired = traffic.snapshot(node, 6000)
+    const expiredMap = new Map(snapExpired.edges.map(e => [`${e.kind}|${e.from}|${e.to}`, e.count]))
+    assert.equal(expiredMap.has('voice|peer-b|peer-h'), false)
+    assert.equal(expiredMap.get('voice|peer-b|peer-a'), 2)
+})

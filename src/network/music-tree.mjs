@@ -286,9 +286,10 @@ export function createMusicTree({
         closeInbound()
         assignedParent = null
         fanout = null
+        const sameDj = nextDj === activeDj
         activeDj = nextDj
         activeChannel = nextChan
-        if (latestEdges.length > 0) {
+        if ((!activeDj || !sameDj) && latestEdges.length > 0) {
             latestEdges = []
             onEdgesChanged()
         }
@@ -327,7 +328,7 @@ export function createMusicTree({
         if (!memberAllowed(peerId)) return
 
         if (msg.op === 'tree') {
-            if (peerId !== activeDj || msg.channel !== activeChannel || !Array.isArray(msg.edges)) return
+            if (!activeDj || peerId !== activeDj || (activeChannel && msg.channel !== activeChannel) || !Array.isArray(msg.edges)) return
             const clean = []
             for (const e of msg.edges) {
                 if (e && typeof e.from === 'string' && typeof e.to === 'string' && e.from && e.to && e.from !== e.to) {
@@ -514,6 +515,11 @@ export function createMusicTree({
         return false
     }
 
+    function opened(peerId) {
+        if (stopped || activeDj !== selfId || !activeChannel || latestEdges.length === 0 || !memberAllowed(peerId)) return
+        sendLine(peerId, { type: 'music-fanout', v: 1, op: 'tree', channel: activeChannel, dj: selfId, edges: latestEdges })
+    }
+
     function stop() {
         stopped = true
         closeInbound()
@@ -531,6 +537,7 @@ export function createMusicTree({
         handleStream,
         sendFrame,
         djChanged,
+        opened,
         peerLeft,
         peerVoiceChanged,
         channelChanged,
