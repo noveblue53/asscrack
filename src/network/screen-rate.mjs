@@ -88,6 +88,7 @@ export function createScreenRate({ quality = 'auto', source = null, now, params 
     let tokens = 0
     let lastTick = now()
     let capture = cap
+    let capturedFrames = 0
     const deliveredSums = []
     let uplinkEstimate = 0
     const cpu = { overloaded: 0, lastOverloadAt: now(), raises: 0, lowered: false, tooSlow: false }
@@ -124,7 +125,7 @@ export function createScreenRate({ quality = 'auto', source = null, now, params 
         const t = { id: ++tierIds, role, preset, bitrate: P.startBitrate, keyWanted: true, lastKeyAt: -Infinity, windowBytes: 0,
             usage: 1, lightSince: null, reports: [], skipRatio: 0, createdAt: now(), upSince: null, downSince: null,
             lastUpAt: -Infinity, upBackoff: P.upBackoffMs, upBlockedUntil: 0, members: 0, size: null, ready: false,
-            lastFrameAt: now(), lastRefreshAt: now(), frames: 0 }
+            lastFrameAt: now(), lastRefreshAt: now(), frames: 0, encDropped: 0, encodeP95Ms: null }
         history.push({ t: now(), tier: t.id, role, to: ladder[preset].id, why: 'new' })
         return t
     }
@@ -448,7 +449,9 @@ export function createScreenRate({ quality = 'auto', source = null, now, params 
     }
 
     // Rule E11: the window report. Rules A4, A5 and A9 use it.
-    function report({ tiers: list } = {}) {
+    function report({ captured, tiers: list } = {}) {
+        const capCount = Number(captured)
+        if (Number.isFinite(capCount) && capCount > 0) capturedFrames += Math.round(capCount)
         if (!Array.isArray(list)) return
         const t = now()
         let overloaded = false
@@ -459,6 +462,8 @@ export function createScreenRate({ quality = 'auto', source = null, now, params 
             const skipped = Math.min(slots, Math.max(0, Number(r.skipped) || 0))
             const dropped = Math.min(slots, Math.max(0, Number(r.dropped) || 0))
             const encode = Number(r.encodeP95Ms)
+            tier.encDropped += dropped
+            if (Number.isFinite(encode) && encode >= 0) tier.encodeP95Ms = Math.round(encode)
             tier.reports.push({ t, slots, skipped })
             // Rule A9: E4 dropped more than 2 % of the slots, or the encode p95 is above 0.8 x the frame time.
             if ((slots > 0 && dropped / slots > P.overloadDrop) ||
@@ -760,8 +765,9 @@ export function createScreenRate({ quality = 'auto', source = null, now, params 
         history: () => history,
         stats() {
             return {
-                cap: ladder[capIndex()].id, capture: ladder[canon(capture)].id,
+                cap: ladder[capIndex()].id, capture: ladder[canon(capture)].id, capturedFrames,
                 tiers: tiers.map(t => ({ ...tierView(t), usage: Math.round(t.usage * 100) / 100, skipRatio: t.skipRatio, frames: t.frames,
+                    encDropped: t.encDropped, encodeP95Ms: t.encodeP95Ms,
                     upBlockedUntil: t.upBlockedUntil, upBackoffMs: t.upBackoff })),
                 viewers: [...viewers.values()].map(v => ({ peerId: v.id, tier: v.tier, slow: v.slow, circuit: v.circuit,
                     rate: v.rate, target: targetOf(v), framesSent: v.sentFrames, bytesSent: v.sentBytes, keyframes: v.keys,

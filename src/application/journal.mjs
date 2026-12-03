@@ -201,7 +201,8 @@ export const EVENT_FIELDS = Object.freeze({
         target: kinds.int, excessMs: kinds.int, drops: kinds.int, kframes: kinds.int, congestions: kinds.int,
         queueBytes: kinds.int, slow: kinds.bool, circuit: kinds.bool, cap: kinds.code, count: kinds.int,
         // B16: the stream of the tier of the viewer (use of the bitrate, skipped slots, frames each second, coded size).
-        usePct: kinds.int, skipPct: kinds.int, fps: kinds.int, width: kinds.int, height: kinds.int },
+        usePct: kinds.int, skipPct: kinds.int, fps: kinds.int, capFps: kinds.int, encDrops: kinds.int, encP95Ms: kinds.int,
+        width: kinds.int, height: kinds.int },
     update: { event: kinds.code, ok: kinds.bool, reason: kinds.code, text: kinds.text },
     crash: { process: kinds.code, reason: kinds.code, exitCode: kinds.int, service: kinds.code },
     hang: { state: oneOf('unresponsive', 'responsive'), ms: kinds.int },

@@ -1,4 +1,7 @@
 const MAX_TRACKED_PEERS = 128;
+const PEER_TRAFFIC_TTL_MS = 4000;
+const MAX_REPORT_EDGES = 64;
+const VALID_KINDS = new Set(['voice', 'music', 'screen', 'transfer']);
 
 function bumpCounter(map, key) {
     if (typeof key !== 'string' || !key) return;
@@ -20,7 +23,7 @@ function addEdge(edgeMap, kind, from, to, count, mode = 'sum') {
     edgeMap.set(key, { from, to, kind, count: nextCount });
 }
 
-function collectRelayTraffic(edgeMap, kind, stats, inbound, selfId, hostId) {
+function collectRelayTraffic(edgeMap, kind, stats, inbound, selfId, hostId, includeRelayedInbound = true) {
     if (stats && typeof stats === 'object') {
         const forwardedTo = stats.forwardedTo;
         if (forwardedTo && typeof forwardedTo === 'object') {
@@ -45,7 +48,9 @@ function collectRelayTraffic(edgeMap, kind, stats, inbound, selfId, hostId) {
         }
     }
     for (const [origin, count] of inbound) {
-        if (origin && origin !== selfId) addEdge(edgeMap, kind, origin, selfId, count, 'max');
+        if (!origin || origin === selfId) continue;
+        if (!includeRelayedInbound && hostId && hostId !== selfId && origin !== hostId) continue;
+        addEdge(edgeMap, kind, origin, selfId, count, 'max');
     }
 }
 
@@ -53,6 +58,8 @@ export function createMapTraffic() {
     const voiceIn = new Map();
     const musicIn = new Map();
     const transferBytes = new Map();
+    const peerTraffic = new Map(); // peerId -> { at, edges }
+    const lastBroadcast = new Map(); // key -> count
 
     function recordVoiceFrame(origin) {
         bumpCounter(voiceIn, origin);
@@ -94,24 +101,56 @@ export function createMapTraffic() {
         }
     }
 
+    function recordPeerTraffic(peerId, edges, now = Date.now()) {
+        if (typeof peerId !== 'string' || !peerId || !Array.isArray(edges)) return;
+        if (!peerTraffic.has(peerId) && peerTraffic.size >= MAX_TRACKED_PEERS) return;
+        const clean = [];
+        for (const edge of edges) {
+            if (clean.length >= MAX_REPORT_EDGES) break;
+            if (!edge || typeof edge !== 'object') continue;
+            if (!VALID_KINDS.has(edge.kind)) continue;
+            const from = edge.from;
+            const to = edge.to;
+            const count = Number(edge.count);
+            if (typeof from !== 'string' || !from || typeof to !== 'string' || !to || from === to) continue;
+            if (!Number.isFinite(count) || count <= 0) continue;
+            clean.push({ kind: edge.kind, from, to, count });
+        }
+        peerTraffic.set(peerId, { at: now, edges: clean });
+    }
+
+    function clearPeer(peerId) {
+        if (typeof peerId === 'string') peerTraffic.delete(peerId);
+    }
+
     function reset() {
         voiceIn.clear();
         musicIn.clear();
         transferBytes.clear();
+        peerTraffic.clear();
+        lastBroadcast.clear();
     }
 
-    function snapshot(node) {
-        if (!node || typeof node.peerId !== 'string' || !node.peerId) return null;
+    function collectLocalEdges(node, { includeRelayedVoiceIn = true, includeRelayedMusicIn = true } = {}) {
         const selfId = node.peerId;
         const hostId = typeof node.host === 'function' ? node.host() : null;
         const voiceStats = typeof node.voiceStats === 'function' ? node.voiceStats() : null;
         const musicStats = typeof node.musicStats === 'function' ? node.musicStats() : null;
+        const musicTreeStats = typeof node.musicTreeStats === 'function' ? node.musicTreeStats() : null;
         const screenStats = typeof node.screenStats === 'function' ? node.screenStats() : null;
         const activeTransfers = typeof node.activeTransfers === 'function' ? Number(node.activeTransfers()) || 0 : 0;
 
         const edgeMap = new Map();
-        collectRelayTraffic(edgeMap, 'voice', voiceStats, voiceIn, selfId, hostId);
-        collectRelayTraffic(edgeMap, 'music', musicStats, musicIn, selfId, hostId);
+        collectRelayTraffic(edgeMap, 'voice', voiceStats, voiceIn, selfId, hostId, includeRelayedVoiceIn);
+        collectRelayTraffic(edgeMap, 'music', musicStats, musicIn, selfId, hostId, includeRelayedMusicIn);
+
+        if (musicTreeStats && typeof musicTreeStats === 'object') {
+            const parent = musicTreeStats.parent;
+            const received = Number(musicTreeStats.received);
+            if (typeof parent === 'string' && parent && parent !== selfId && Number.isFinite(received) && received > 0) {
+                addEdge(edgeMap, 'music', parent, selfId, received, 'max');
+            }
+        }
 
         if (screenStats && typeof screenStats === 'object') {
             const viewers = screenStats.own?.viewers;
@@ -128,6 +167,13 @@ export function createMapTraffic() {
                     ? watching.parentPeerId
                     : watching.peerId;
                 if (typeof src === 'string') addEdge(edgeMap, 'screen', src, selfId, Number(watching.frames));
+            }
+            if (Array.isArray(screenStats.hubs)) {
+                for (const hub of screenStats.hubs) {
+                    if (!hub || !(Number(hub.frames) > 0)) continue;
+                    const src = typeof hub.parentPeerId === 'string' && hub.parentPeerId ? hub.parentPeerId : hub.peerId;
+                    if (typeof src === 'string') addEdge(edgeMap, 'screen', src, selfId, Number(hub.frames), 'max');
+                }
             }
             if (Array.isArray(screenStats.forwarding)) {
                 for (const fwd of screenStats.forwarding) {
@@ -167,6 +213,52 @@ export function createMapTraffic() {
             }
         }
 
+        return { selfId, hostId, activeTransfers, edgeMap };
+    }
+
+    function takeBroadcast(node) {
+        if (!node || typeof node.peerId !== 'string' || !node.peerId) return null;
+        const musicTreeStats = typeof node.musicTreeStats === 'function' ? node.musicTreeStats() : null;
+        const includeRelayedMusicIn = !musicTreeStats?.parent;
+        const { edgeMap } = collectLocalEdges(node, {
+            includeRelayedVoiceIn: false,
+            includeRelayedMusicIn
+        });
+        const changed = [];
+        for (const [key, edge] of edgeMap) {
+            const count = Math.floor(edge.count);
+            if (!Number.isFinite(count) || count <= 0) continue;
+            if (count > (lastBroadcast.get(key) ?? 0)) {
+                changed.push({ kind: edge.kind, from: edge.from, to: edge.to, count });
+            }
+            lastBroadcast.set(key, count);
+        }
+        for (const key of lastBroadcast.keys()) {
+            if (!edgeMap.has(key)) lastBroadcast.delete(key);
+        }
+        return changed.length > 0 ? changed.slice(0, MAX_REPORT_EDGES) : null;
+    }
+
+    function snapshot(node, now = Date.now()) {
+        if (!node || typeof node.peerId !== 'string' || !node.peerId) return null;
+        for (const [peerId, entry] of peerTraffic) {
+            if (now - entry.at > PEER_TRAFFIC_TTL_MS) peerTraffic.delete(peerId);
+        }
+        const selfId = node.peerId;
+        const hostId = typeof node.host === 'function' ? node.host() : null;
+        const hostReportsVoiceToSelf = Boolean(
+            hostId && hostId !== selfId &&
+            peerTraffic.get(hostId)?.edges?.some(e => e.kind === 'voice' && e.from === hostId && e.to === selfId)
+        );
+        const { activeTransfers, edgeMap } = collectLocalEdges(node, {
+            includeRelayedVoiceIn: !hostReportsVoiceToSelf,
+            includeRelayedMusicIn: true
+        });
+        for (const entry of peerTraffic.values()) {
+            for (const edge of entry.edges) {
+                addEdge(edgeMap, edge.kind, edge.from, edge.to, edge.count, 'max');
+            }
+        }
         return {
             self: selfId,
             activeTransfers,
@@ -174,5 +266,15 @@ export function createMapTraffic() {
         };
     }
 
-    return { recordVoiceFrame, recordMusicFrame, recordFileProgress, recordFileEnd, reset, snapshot };
+    return {
+        recordVoiceFrame,
+        recordMusicFrame,
+        recordFileProgress,
+        recordFileEnd,
+        recordPeerTraffic,
+        clearPeer,
+        takeBroadcast,
+        reset,
+        snapshot
+    };
 }
