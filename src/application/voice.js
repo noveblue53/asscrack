@@ -77,6 +77,12 @@
     let rnnoiseError = null;
     let rnnoiseInContext = false;
     let rnnoiseNode = null;
+    // DPDFNet (48 kHz HR): lazy ONNX Runtime session in main process via IPC.
+    const MAX_DPDFNET_IN_FLIGHT = 3;
+    let dpdfnetReady = false;
+    let dpdfnetError = null;
+    let dpdfnetGen = 0;
+    let dpdfnetInFlight = 0;
     // peerId -> { inVoice, streamId, muted, deafened, channel } of the other peers.
     const members = new Map();
     // origin -> { decoder, bytesReceived, audioLevel, lastAt, timestamp }
@@ -228,6 +234,47 @@
         return Math.min(1, Math.max(0, (db + 80) / 70));
     }
 
+    // Handle each 20 ms block from the capture worklet, routing through DPDFNet when active.
+    function onCaptureMessage(data) {
+        const isSplit = data && !(data instanceof Float32Array) && data.mic instanceof Float32Array;
+        const mic = isSplit ? data.mic : data;
+        const aux = isSplit ? data.aux : null;
+        if (suppressor() !== 'dpdfnet' || !dpdfnetReady || typeof api.processDpdfnetBlock !== 'function') {
+            if (aux) {
+                const mixed = new Float32Array(mic.length);
+                for (let i = 0; i < mic.length; i++) mixed[i] = mic[i] + aux[i];
+                onBlock(mixed);
+            } else {
+                onBlock(mic);
+            }
+            return;
+        }
+        if (dpdfnetInFlight >= MAX_DPDFNET_IN_FLIGHT) return;
+        const gen = dpdfnetGen;
+        dpdfnetInFlight++;
+        api.processDpdfnetBlock(mic).then(res => {
+            dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
+            if (gen !== dpdfnetGen || !captureNode || !res) return;
+            const out = res instanceof Float32Array
+                ? res
+                : new Float32Array(res.buffer, res.byteOffset, Math.floor(res.byteLength / 4));
+            if (aux) {
+                const mixed = new Float32Array(out.length);
+                for (let i = 0; i < out.length; i++) mixed[i] = out[i] + aux[i];
+                onBlock(mixed);
+            } else {
+                onBlock(out);
+            }
+        }).catch(err => {
+            dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
+            if (gen !== dpdfnetGen) return;
+            dpdfnetReady = false;
+            dpdfnetError = err?.message ?? String(err);
+            console.warn(`Voice DPDFNet failed (${dpdfnetError}); falling back`);
+            changed();
+        });
+    }
+
     // Each 20 ms block of the microphone.
     function onBlock(samples) {
         const result = gate.push(samples, performance.now());
@@ -334,11 +381,48 @@
 
     // ---- Audio objects ----
 
-    // The noise suppressor in use: 'rnnoise', 'standard' or 'off'. When RNNoise did not load, 'standard'.
+    // The noise suppressor in use: 'dpdfnet', 'rnnoise', 'standard' or 'off'. Falls back cleanly on load failure.
     function suppressor() {
         const wanted = settings?.noiseSuppression ?? 'rnnoise';
+        if (wanted === 'dpdfnet') {
+            if (!dpdfnetError) return 'dpdfnet';
+            return rnnoiseError ? 'standard' : 'rnnoise';
+        }
         if (wanted === 'rnnoise' && rnnoiseError) return 'standard';
         return wanted === 'standard' || wanted === 'off' ? wanted : 'rnnoise';
+    }
+
+    async function ensureDpdfnet() {
+        if (dpdfnetReady) return true;
+        if (dpdfnetError) return false;
+        try {
+            if (typeof api.initDpdfnet !== 'function') throw new Error('no DPDFNet in this build');
+            await api.initDpdfnet();
+            dpdfnetReady = true;
+            console.info('Voice DPDFNet loaded (48 kHz HR)');
+            return true;
+        } catch (err) {
+            dpdfnetError = err?.message ?? String(err);
+            console.warn(`Voice DPDFNet not available (${dpdfnetError}); falling back`);
+            return false;
+        }
+    }
+
+    function resetDpdfnetState() {
+        dpdfnetGen++;
+        dpdfnetInFlight = 0;
+        if (dpdfnetReady && typeof api.resetDpdfnet === 'function') {
+            api.resetDpdfnet().catch(() => {});
+        }
+    }
+
+    function releaseDpdfnet() {
+        dpdfnetGen++;
+        dpdfnetInFlight = 0;
+        if (dpdfnetReady) {
+            dpdfnetReady = false;
+            if (typeof api.closeDpdfnet === 'function') api.closeDpdfnet().catch(() => {});
+        }
     }
 
     // WebAssembly SIMD check (the same bytes as wasm-feature-detect in the package).
@@ -418,9 +502,10 @@
 
     function audioConstraints(useDevice) {
         const s = settings ?? {};
+        const sup = suppressor();
         const audio = {
             echoCancellation: s.echoCancellation !== false,
-            noiseSuppression: suppressor() !== 'off',
+            noiseSuppression: sup !== 'off' && sup !== 'dpdfnet',
             autoGainControl: s.autoGainControl !== false,
             channelCount: { ideal: 1 },
             sampleRate: { ideal: SAMPLE_RATE }
@@ -621,8 +706,10 @@
     async function startCapture(generation = captureGeneration) {
         checkCapture(generation);
         await ensureContext();
-        // RNNoise first: its result decides the noise suppression of Chromium for the new track.
-        if ((settings?.noiseSuppression ?? 'rnnoise') === 'rnnoise') await ensureRnnoiseNode();
+        // Load active neural suppressor first: its result decides Chromium noise suppression for the new track.
+        if ((settings?.noiseSuppression ?? 'rnnoise') === 'dpdfnet') await ensureDpdfnet();
+        if (suppressor() === 'rnnoise') await ensureRnnoiseNode();
+        resetDpdfnetState();
         closeCapture();
         checkCapture(generation);
         let stream;
@@ -650,9 +737,9 @@
         logCapture(stream);
         if (!captureNode) {
             captureNode = new AudioWorkletNode(context, 'voice-capture', {
-                numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit'
+                numberOfInputs: 2, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit'
             });
-            captureNode.port.onmessage = ({ data }) => onBlock(data);
+            captureNode.port.onmessage = ({ data }) => onCaptureMessage(data);
         }
         sourceNode = context.createMediaStreamSource(stream);
         wireCapture();
@@ -696,6 +783,7 @@
         stopSoundboard();
         stopPlayback();
         closeCapture();
+        resetDpdfnetState();
         dropRnnoiseNode();
         rnnoiseInContext = false;
         if (captureNode) captureNode.port.onmessage = null;
@@ -746,11 +834,10 @@
         }
     }
 
-    // The fields that change the track. 'rnnoise' and 'standard' both open the track with Chromium noise
-    // suppression, thus a failure of RNNoise does not change the track.
+    // The fields that change the track. 'rnnoise' and 'standard' open with Chromium NS on; 'dpdfnet' and 'off' off.
     function captureKey(s) {
         if (!s) return '';
-        const ns = s.noiseSuppression === 'off' ? 'off' : 'on';
+        const ns = s.noiseSuppression === 'off' || s.noiseSuppression === 'dpdfnet' ? 'off' : 'on';
         return `${s.echoCancellation}|${ns}|${s.autoGainControl}|${s.inputDeviceId}`;
     }
 
@@ -940,6 +1027,7 @@
             settings = next;
             gate.configure(next);
             return serial(async () => {
+                if (next?.noiseSuppression !== 'dpdfnet') releaseDpdfnet();
                 if (!localStream) {
                     // C1: in voice with no capture, a new choice of the devices can open the microphone.
                     if (inVoice) {
@@ -952,6 +1040,10 @@
                     if (inVoice) await reopenCapture();
                     else await startCapture();
                 } else {
+                    if ((settings?.noiseSuppression ?? 'rnnoise') === 'dpdfnet') {
+                        await ensureDpdfnet();
+                        resetDpdfnetState();
+                    }
                     if (suppressor() === 'rnnoise') await ensureRnnoiseNode();
                     wireCapture();
                 }
@@ -998,11 +1090,14 @@
         },
         meterSnapshot(now = performance.now()) {
             const localSilent = !localStream || (inVoice && muted);
-            if (!localSilent && localAnalyser && localAnalyserBuf && typeof localAnalyser.getFloatTimeDomainData === 'function') {
+            const useAnalyser = Boolean(localAnalyser && localAnalyserBuf
+                && typeof localAnalyser.getFloatTimeDomainData === 'function'
+                && suppressor() !== 'dpdfnet');
+            if (!localSilent && useAnalyser) {
                 localAnalyser.getFloatTimeDomainData(localAnalyserBuf);
                 downsampleWaveform(localAnalyserBuf, localWave);
             }
-            const localFresh = !localSilent && (Boolean(localAnalyser) || now - localWaveAt <= LEVEL_HOLD_MS);
+            const localFresh = !localSilent && (useAnalyser || now - localWaveAt <= LEVEL_HOLD_MS);
             const local = {
                 capturing: localStream !== null,
                 transmitting: inVoice && !muted && transmitting,
@@ -1055,7 +1150,9 @@
             if (context.state === 'suspended') await context.resume();
             const src = context.createBufferSource();
             src.buffer = audioBuffer;
-            src.connect(captureNode);
+            // Under DPDFNet, send soundboard clips to capture input 1 so DPDFNet never suppresses sound effects.
+            if (suppressor() === 'dpdfnet') src.connect(captureNode, 0, 1);
+            else src.connect(captureNode);
             if (localAnalyser) {
                 try { src.connect(localAnalyser); } catch { /* already connected */ }
             }
@@ -1086,9 +1183,10 @@
                 muted,
                 deafened,
                 channel,
-                // The noise suppressor in use, and the reason when RNNoise did not load.
+                // The noise suppressor in use, and the reason when a neural suppressor did not load.
                 suppressor: suppressor(),
                 rnnoiseError,
+                dpdfnetError,
                 members: Object.fromEntries(members),
                 // The origins that sent frames to this window.
                 connections: [...origins.keys()]

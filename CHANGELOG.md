@@ -9,6 +9,15 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.20 (2026-12-07): Maximum noise suppression (DPDFNet 48 kHz HR)
+
+Release 1.0.20 is the twentieth update of 1.0.0.
+
+- **DPDFNet 48 kHz HR noise suppression (`Maximum` option)** (`src/application/voice-dpdfnet.mjs`, `src/application/models/dpdfnet2_48khz_hr.onnx`, `src/application/models/DPDFNET-LICENSE.txt`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/voice.js`, `src/application/voice-worklet.js`, `src/application/voice-settings.mjs`, `src/application/voice-panel.js`, `src/application/index.html`, `src/application/journal.mjs`, `package.json`, `test/voice-dpdfnet.test.mjs`, `test/voice-settings.test.mjs`, `test/build-scripts.test.mjs`):
+  - Added bundled Apache-2.0 `dpdfnet2_48khz_hr.onnx` (48 kHz fullband speech enhancement, optimized to 4.12 MB selective per-channel QInt8 via `fast-dpdfnet`) backed by a lazy 1-thread native CPU `onnxruntime-node` session (DirectML and non-win32/arm64 binaries excluded from Windows builds).
+  - Added `Maximum` (`dpdfnet`) to the Voice Settings Noise suppression dropdown while keeping `Strong` (`rnnoise`) as default, with automatic fallback to `Strong`/`Light` on load failure and soundboard bypass via capture worklet input 1.
+  - Verified (`127.0.0.1` / `this PC`): `node --test test/voice-dpdfnet.test.mjs test/voice-gate.test.mjs test/voice-settings.test.mjs test/voice-meters.test.mjs test/voice-capture-loss.test.mjs` (35/35 passed), `npm test` (1607/1627 passed under low-priority parallel load; 2/2 passed when `test/music-relay.test.mjs` re-ran directly), `node tools/app-smoke-check.mjs` (0 errors, live QInt8 DPDFNet IPC verified), and two-window `voice-check.mjs` (passed with live QInt8 DPDFNet suppressing synthetic noise bursts to 0 bytes and transmitting real `speech.wav` at 4,463 bytes/3 s).
+
 ## 1.0.19 (2026-12-03): Screen share bitrate fix, capture diagnostics, and synced network map
 
 Release 1.0.19 is the nineteenth update of 1.0.0.

@@ -10,22 +10,41 @@ class VoiceCapture extends AudioWorkletProcessor {
     constructor() {
         super();
         this.block = new Float32Array(BLOCK);
+        this.aux = new Float32Array(BLOCK);
+        this.hasAux = false;
         this.fill = 0;
     }
 
     process(inputs) {
         const input = inputs[0];
         const channel = input && input[0];
-        if (!channel) return true;
+        const auxChannel = inputs[1] && inputs[1][0];
+        if (!channel && !auxChannel) return true;
+        const total = channel ? channel.length : auxChannel.length;
         let i = 0;
-        while (i < channel.length) {
-            const n = Math.min(BLOCK - this.fill, channel.length - i);
-            this.block.set(channel.subarray(i, i + n), this.fill);
+        while (i < total) {
+            const n = Math.min(BLOCK - this.fill, total - i);
+            if (channel) this.block.set(channel.subarray(i, i + n), this.fill);
+            else this.block.fill(0, this.fill, this.fill + n);
+            if (auxChannel) {
+                for (let k = 0; k < n; k++) {
+                    const v = auxChannel[i + k];
+                    this.aux[this.fill + k] = v;
+                    if (v !== 0) this.hasAux = true;
+                }
+            }
             this.fill += n;
             i += n;
             if (this.fill === BLOCK) {
                 const out = this.block;
-                this.port.postMessage(out, [out.buffer]);
+                if (this.hasAux) {
+                    const auxOut = this.aux;
+                    this.port.postMessage({ mic: out, aux: auxOut }, [out.buffer, auxOut.buffer]);
+                    this.aux = new Float32Array(BLOCK);
+                    this.hasAux = false;
+                } else {
+                    this.port.postMessage(out, [out.buffer]);
+                }
                 this.block = new Float32Array(BLOCK);
                 this.fill = 0;
             }

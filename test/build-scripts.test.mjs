@@ -111,8 +111,9 @@ test('build-windows-candidate.ps1 JSON helper supports mutable Hashtables and BO
         [System.IO.File]::WriteAllText('${outFile.replaceAll("'", "''")}', $text, [System.Text.UTF8Encoding]::new($false))
         Write-Output ("files=" + $cfg.files.Count)
     `);
+    const expectedFiles = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).build.files.length;
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /files=4/);
+    assert.match(res.stdout, new RegExp(`files=${expectedFiles}\\b`));
     const raw = readFileSync(outFile);
     assert.notEqual(raw[0], 0xef, 'JSON output must not start with UTF-8 BOM');
     const parsed = JSON.parse(raw.toString('utf8'));

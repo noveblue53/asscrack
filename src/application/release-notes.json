@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.20",
+    "date": "2026-12-07",
+    "notes": [
+      "- Added Maximum noise suppression (DPDFNet 48 kHz HR) in Voice settings for stronger fullband removal of steady background noise and keyboard clicks, while keeping Strong (RNNoise) as the default.",
+      "- Soundboard clips bypass DPDFNet processing so sound effects stay untouched, and Maximum falls back automatically to Strong or Light if it cannot load."
+    ]
+  },
+  {
     "version": "1.0.19",
     "date": "2026-12-03",
     "notes": [

@@ -25,8 +25,8 @@ export const DEFAULTS = Object.freeze({
     // true: push to talk also while the ASSCRACK window is not in front (key hook of the system, ptt-hook.mjs).
     pttGlobal: true,
     echoCancellation: true,
-    // 'rnnoise': RNNoise in an AudioWorklet (Chromium noise suppression off). 'standard': the noise suppression of
-    // Chromium. 'off': none. An old file has true ('standard') or false ('off').
+    // 'dpdfnet': DPDFNet 48 kHz HR (Chromium noise suppression off). 'rnnoise': RNNoise in an AudioWorklet.
+    // 'standard': the noise suppression of Chromium. 'off': none. An old file has true ('standard') or false ('off').
     noiseSuppression: 'rnnoise',
     autoGainControl: true,
     // '' is the default device of the system.
@@ -48,7 +48,7 @@ function bool(value) {
     return typeof value === 'boolean' ? value : undefined;
 }
 
-const SUPPRESSORS = Object.freeze(['rnnoise', 'standard', 'off']);
+const SUPPRESSORS = Object.freeze(['dpdfnet', 'rnnoise', 'standard', 'off']);
 
 function suppressor(value) {
     if (value === true) return 'standard';

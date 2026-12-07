@@ -249,6 +249,11 @@ contextBridge.exposeInMainWorld('asscrack', {
     playSoundboardClip: id => ipcRenderer.invoke('asscrack:soundboard-play', String(id ?? '')),
     // { workletUrl, wasm: Uint8Array } of RNNoise. simd: the window supports WebAssembly SIMD.
     getRnnoise: simd => ipcRenderer.invoke('asscrack:rnnoise', simd === true),
+    // DPDFNet 48 kHz HR noise suppressor running on native CPU threads in the main process.
+    initDpdfnet: () => ipcRenderer.invoke('asscrack:dpdfnet-init'),
+    processDpdfnetBlock: samples => ipcRenderer.invoke('asscrack:dpdfnet-block', samples),
+    resetDpdfnet: () => ipcRenderer.invoke('asscrack:dpdfnet-reset'),
+    closeDpdfnet: () => ipcRenderer.invoke('asscrack:dpdfnet-close'),
     // Push to talk from the key hook of the main process: { down }, and its state: { status }.
     onPushToTalk: listen('asscrack:ptt'),
     onPushToTalkStatus: listen('asscrack:ptt-status'),
