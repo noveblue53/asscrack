@@ -303,7 +303,7 @@ function toBlockFloat32(raw) {
     throw new Error(`Expected ${BLOCK_SAMPLES} float32 samples`);
 }
 
-export function createDpdfnetProcessor({ modelPath, loadOrt = () => import('onnxruntime-node'), threads = 2 } = {}) {
+export function createDpdfnetProcessor({ modelPath, loadOrt = () => import('onnxruntime-node'), threads = 1 } = {}) {
     const win = vorbisWindow(WIN_SAMPLES);
     const fft = createRealFft(WIN_SAMPLES);
     const inPrev = new Float32Array(HOP_SAMPLES);

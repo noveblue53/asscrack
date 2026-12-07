@@ -48,7 +48,7 @@ test('voice-dpdfnet DSP self-check, metadata parse, and real ONNX streaming supp
     const initState = buildInitState(meta);
     assert.equal(initState.length, 56436);
 
-    const proc = createDpdfnetProcessor({ modelPath: MODEL_PATH, threads: 2 });
+    const proc = createDpdfnetProcessor({ modelPath: MODEL_PATH, threads: 1 });
     try {
         await proc.init();
 

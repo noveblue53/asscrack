@@ -1,6 +1,11 @@
-DPDFNet (dpdfnet2_48khz_hr.onnx)
-Source: https://github.com/ceva-ip/DPDFNet and https://huggingface.co/Ceva-IP/DPDFNet
+DPDFNet (dpdfnet2_48khz_hr.onnx, selective per-channel QInt8)
+Upstream model: https://github.com/ceva-ip/DPDFNet and https://huggingface.co/Ceva-IP/DPDFNet
 Copyright Ceva Inc. Licensed under the Apache License, Version 2.0.
+
+Graph optimizations and selective per-channel QInt8 quantization applied using:
+fast-dpdfnet (graph_opt.py): https://github.com/suyash-singh101/fast-dpdfnet
+Copyright Suyash Singh. Licensed under the Apache License, Version 2.0.
+Modifications: fused split convolutions, GroupedLinear batching, and per-channel QInt8 recurrent weights.
 
                                  Apache License
                            Version 2.0, January 2004
