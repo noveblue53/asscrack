@@ -39,6 +39,7 @@ import { initialHostFields, resolveRoomHostPlan, saveHostFields } from './room-h
 import { createSavedRooms, makeProtector } from './saved-rooms.mjs';
 import { roomFingerprint } from './room-archive.mjs';
 import * as voiceSettings from './voice-settings.mjs';
+import { createDpdfnetProcessor } from './voice-dpdfnet.mjs';
 import { ALLOWED_AUDIO_EXTENSIONS, MAX_CLIP_BYTES, createSoundboard } from './soundboard.mjs';
 import { listeningRoomTag, listeningStore } from './listening-store.mjs';
 import { wordleStore } from './wordle-store.mjs';
@@ -2478,6 +2479,13 @@ handleRoomIpc('asscrack:rnnoise', (_event, simd) => {
     return { workletUrl: appPage(RNNOISE_WORKLET.slice(1)), wasm: readFileSync(wasm) };
 });
 
+// DPDFNet (48 kHz HR): lazy ONNX Runtime CPU session in the main process (native C++ threadpool).
+const dpdfnet = createDpdfnetProcessor({ modelPath: path.join(__dirname, 'models', 'dpdfnet2_48khz_hr.onnx') });
+handleRoomIpc('asscrack:dpdfnet-init', () => dpdfnet.init());
+handleRoomIpc('asscrack:dpdfnet-block', (_event, samples) => dpdfnet.processBlock(samples));
+handleRoomIpc('asscrack:dpdfnet-reset', () => dpdfnet.reset());
+handleRoomIpc('asscrack:dpdfnet-close', () => dpdfnet.close());
+
 handleRoomIpc('asscrack:voice-settings', () => currentVoiceSettings());
 handleRoomIpc('asscrack:set-voice-settings', (_event, patch) => {
     const next = voiceSettings.merge(currentVoiceSettings(), patch);
@@ -3248,6 +3256,7 @@ app.on('before-quit', event => {
     tray?.destroy();
     tray = null;
     pttHook.stop();
+    dpdfnet.close().catch(() => {});
     shareGuard.close('quit');
     screenAudioCapture.stop();
     autoStatus.stop();

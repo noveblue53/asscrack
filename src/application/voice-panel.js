@@ -264,8 +264,17 @@
 
     function renderNoiseNote() {
         const state = voice.state();
-        const failed = settings?.noiseSuppression === 'rnnoise' && Boolean(state.rnnoiseError);
-        noiseNote.textContent = failed ? 'Strong noise suppression failed. Using Light.' : '';
+        const dpdfFailed = settings?.noiseSuppression === 'dpdfnet' && Boolean(state.dpdfnetError);
+        const rnFailed = settings?.noiseSuppression === 'rnnoise' && Boolean(state.rnnoiseError);
+        const failed = dpdfFailed || rnFailed;
+        if (dpdfFailed) {
+            const fallback = state.suppressor === 'rnnoise' ? 'Strong' : 'Light';
+            noiseNote.textContent = `Maximum noise suppression failed. Using ${fallback}.`;
+        } else if (rnFailed) {
+            noiseNote.textContent = 'Strong noise suppression failed. Using Light.';
+        } else {
+            noiseNote.textContent = '';
+        }
         noiseNote.classList.toggle('vs-warn', failed);
     }
 

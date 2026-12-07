@@ -38,9 +38,9 @@ test('normalize keeps good values and clamps numbers to the limits', () => {
     assert.equal('unknown' in value, false);
 });
 
-test('noise suppression is rnnoise, standard or off; an old true or false value still loads', () => {
+test('noise suppression is dpdfnet, rnnoise, standard or off; an old true or false value still loads', () => {
     assert.equal(DEFAULTS.noiseSuppression, 'rnnoise');
-    for (const v of ['rnnoise', 'standard', 'off']) assert.equal(normalize({ noiseSuppression: v }).noiseSuppression, v);
+    for (const v of ['dpdfnet', 'rnnoise', 'standard', 'off']) assert.equal(normalize({ noiseSuppression: v }).noiseSuppression, v);
     assert.equal(normalize({ noiseSuppression: true }).noiseSuppression, 'standard');
     assert.equal(normalize({ noiseSuppression: false }).noiseSuppression, 'off');
     assert.equal(merge(normalize({ noiseSuppression: 'off' }), { noiseSuppression: 'RNNoise' }).noiseSuppression, 'off');

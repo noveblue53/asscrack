@@ -178,7 +178,7 @@ export const EVENT_FIELDS = Object.freeze({
     'voice-state': { in: kinds.bool, muted: kinds.bool, deafened: kinds.bool, host: kinds.bool },
     'voice-device': { dir: oneOf('in', 'out'), ok: kinds.bool, kind: kinds.code, tag: kinds.id, fallback: kinds.bool,
         error: kinds.code, sampleRate: kinds.int, channels: kinds.int, ec: kinds.bool, ns: kinds.bool, agc: kinds.bool,
-        suppressor: oneOf('rnnoise', 'standard', 'off'), reopen: kinds.bool, ended: kinds.bool },
+        suppressor: oneOf('dpdfnet', 'rnnoise', 'standard', 'off'), reopen: kinds.bool, ended: kinds.bool },
     'voice-summary': { origin: kinds.peer, frames: kinds.int, gaps: kinds.int, dups: kinds.int, late: kinds.int,
         jitterMs: kinds.num, trims: kinds.int, decodeErrors: kinds.int, own: kinds.bool,
         sent: kinds.int, gateOpenPct: kinds.num, encodeErrors: kinds.int, sendErrors: kinds.int, secs: kinds.int },
