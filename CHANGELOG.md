@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.20 (2026-12-07): Maximum noise suppression (DPDFNet 48 kHz HR)
+
+Release 1.0.20 is the twentieth update of 1.0.0.
+
 - **DPDFNet 48 kHz HR noise suppression (`Maximum` option)** (`src/application/voice-dpdfnet.mjs`, `src/application/models/dpdfnet2_48khz_hr.onnx`, `src/application/models/DPDFNET-LICENSE.txt`, `src/application/main.js`, `src/application/preload.cjs`, `src/application/voice.js`, `src/application/voice-worklet.js`, `src/application/voice-settings.mjs`, `src/application/voice-panel.js`, `src/application/index.html`, `src/application/journal.mjs`, `package.json`, `test/voice-dpdfnet.test.mjs`, `test/voice-settings.test.mjs`, `test/build-scripts.test.mjs`):
   - Added bundled Apache-2.0 `dpdfnet2_48khz_hr.onnx` (48 kHz fullband speech enhancement, optimized to 4.12 MB selective per-channel QInt8 via `fast-dpdfnet`) backed by a lazy 1-thread native CPU `onnxruntime-node` session (DirectML and non-win32/arm64 binaries excluded from Windows builds).
   - Added `Maximum` (`dpdfnet`) to the Voice Settings Noise suppression dropdown while keeping `Strong` (`rnnoise`) as default, with automatic fallback to `Strong`/`Light` on load failure and soundboard bypass via capture worklet input 1.
