@@ -159,7 +159,8 @@ export const EVENT_FIELDS = Object.freeze({
     room: { event: oneOf('start', 'start-failed', 'leave', 'reopen'), kind: oneOf('new', 'lan', 'join', 'reopen'),
         protected: kinds.bool, lan: kinds.bool, upnp: kinds.bool, address: kinds.bool, reason: kinds.code, peer: kinds.peer },
     session: { state: oneOf('open', 'closed', 'replaced'), peer: kinds.peer, route: oneOf('direct', 'relay', 'unknown'),
-        dir: oneOf('in', 'out', '?'), relay: kinds.peer, ...where, secs: kinds.num, sid: kinds.id, peerSid: kinds.id },
+        dir: oneOf('in', 'out', '?'), relay: kinds.peer, ...where, secs: kinds.num, sid: kinds.id, peerSid: kinds.id,
+        reason: kinds.code },
     'session-ids': { peer: kinds.peer, sid: kinds.id, peerSid: kinds.id, clock: kinds.bool, diag: kinds.bool },
     'session-refused': { peer: kinds.peer, cause: kinds.code },
     'peer-left': { peer: kinds.peer, left: oneOf('bye', 'lost') },
@@ -244,7 +245,7 @@ export const EVENT_FIELDS = Object.freeze({
 // The budget of a type: a burst and a refill each second. A line over the budget is not written; the writer gives one
 // "suppressed" line for each type and window.
 const BUDGETS = { default: [60, 1], log: [200, 4], dial: [60, 0.5], 'voice-summary': [120, 2], error: [30, 0.2],
-    file: [200, 4], session: [120, 2], 'session-refused': [30, 0.5], knock: [60, 0.5], screen: [120, 2], friend: [200, 2] };
+    file: [200, 4], session: [120, 2], 'session-refused': [30, 0.5], knock: [60, 0.5], screen: [120, 2], friend: [60, 0.25] };
 
 // Gives { type, ...fields } with only the allowed fields, or null for an unknown type.
 export function redact(type, fields = {}) {

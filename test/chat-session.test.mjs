@@ -122,6 +122,30 @@ test('a stalled chat sink refuses messages once the ordered send queue reaches i
         for (let i = 0; i < 15; i++) assert.equal(session.send(frame), true)
         assert.equal(session.send(frame), false)
         assert.equal(session.send('a later message'), false)
-        assert.match((await finished).message, /send queue exceeded/)
+        const error = await finished
+        assert.match(error.message, /send queue exceeded/)
+        assert.match(error.message, /items=15/)
+    } finally { release.resolve() }
+})
+
+test('queueStats reports live depth and item overflow includes queue counts', async () => {
+    const source = pushable()
+    const release = Promise.withResolvers()
+    const session = createChatSession({
+        source,
+        async sink() { await release.promise },
+        abort(error) { source.end(error) }
+    }, { onMessage() {} })
+    const finished = session.done.catch(error => error)
+    try {
+        assert.equal(session.queueStats().queuedItems, 0)
+        assert.equal(session.queueStats().maxItems, 512)
+        for (let i = 0; i < 512; i++) assert.equal(session.send('x'), true)
+        assert.equal(session.queueStats().queuedItems, 512)
+        assert.equal(session.queueStats().queuedBytes, 1024)
+        assert.equal(session.send('overflow'), false)
+        const error = await finished
+        assert.match(error.message, /items=512/)
+        assert.match(error.message, /bytes=1024/)
     } finally { release.resolve() }
 })

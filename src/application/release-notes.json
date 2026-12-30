@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.21",
+    "date": "2026-12-30",
+    "notes": [
+      "- File transfers and Shared Shelf downloads now queue per peer instead of failing or overloading the room connection, while still allowing simultaneous sending and receiving.",
+      "- Protected room sessions during large and swarmed transfers by coalescing swarm updates, pausing bulk data before chat queues back up, bounding circuit-relay memory with backpressure, and capping Yamux stream windows to 2 MiB.",
+      "- Fixed swarm seed-slot refcounting, ensured transfers prefer direct connections after relay upgrades, added session close reasons to diagnostics, and reduced offline friend retry log spam."
+    ]
+  },
+  {
     "version": "1.0.20",
     "date": "2026-12-07",
     "notes": [

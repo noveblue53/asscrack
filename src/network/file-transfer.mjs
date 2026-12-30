@@ -27,6 +27,7 @@ const REPLY_LIMIT = 256
 const SWARM_REPLY_LIMIT = 4096
 const SWARM_MANIFEST_LIMIT = 5 * 1024 * 1024
 const SWARM_TICK_MS = 1000
+const SWARM_HAVE_COALESCE_MS = 250
 const SWARM_NO_PEER_TIMEOUT_MS = 5000
 const MIN_SWARM_PIECE_SIZE = 16384
 const MAX_SWARM_STREAMS = 64
@@ -41,8 +42,11 @@ const DATA_IDLE_MS = 60000
 const OFFER_TTL_MS = 30 * 60 * 1000
 const MAX_OPEN_REQUESTS = 12
 const MAX_REQUESTS_PER_PEER = 2
-const MAX_ACTIVE_TRANSFERS = 8
-const MAX_ACTIVE_PER_PEER = 2
+const MAX_ACTIVE_SENDS = 4
+const MAX_ACTIVE_SEND_PER_PEER = 1
+const MAX_ACTIVE_RECEIVES = 4
+const MAX_ACTIVE_RECEIVE_PER_PEER = 1
+const MAX_QUEUED_SENDS_PER_PEER = 2
 const MAX_INCOMING_OFFERS = 128
 const MAX_INCOMING_PER_PEER = 16
 const MAX_OUTGOING_OFFERS = 256
@@ -107,7 +111,7 @@ function sendWindow(timeout) {
 
 // libp2p calls the iterator's return() when the data stream resets. Wake a blocked credit wait
 // immediately even if the separate chat session remains open.
-function fileChunks(readStream, window, progress) {
+function fileChunks(readStream, window, progress, waitReady) {
     if (!readStream) return []
     const chunks = readStream[Symbol.asyncIterator]()
     return {
@@ -115,6 +119,7 @@ function fileChunks(readStream, window, progress) {
         async next() {
             const chunk = await chunks.next()
             if (!chunk.done) {
+                if (waitReady) await waitReady()
                 if (window) await window.take(chunk.value.length)
                 progress.add(chunk.value.length)
             }
@@ -264,6 +269,7 @@ export async function moveToFreeName(temp, dir, name, fs = fsp) {
 
 // The file transfer part of a node. The node sends the file control lines to handleControl().
 export function createFileTransfer({ libp2p, selfId = null, events, sendTo, openPeers, isPeerOpen = peerId => openPeers().includes(peerId),
+    connectionFor = null, chatPressure = () => false,
     peerNames, downloadDir, scratchDir = downloadDir, fileAckTimeout = 30000, fileOpenTimeout = OPEN_TIMEOUT_MS,
     fileIdleTimeout = DATA_IDLE_MS, partials = {}, peerDevice = () => null,
     fileSwarm = true, fileSwarmOptions = {}, isSwarmCapable = () => false }) {
@@ -274,6 +280,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
     const retryRequests = new Map()
     // Active transfers: key `${direction}|${offerId}|${peerId}` -> transfer
     const active = new Map()
+    const receiveQueue = []
+    const sendQueue = []
     const requests = new Set()
     const swarmStreams = new Set()
     const allowOfferControl = roomRateLimit(32, 128)
@@ -287,6 +295,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         ? Math.min(fileSwarmOptions.seedCap, SWARM_DEFAULTS.maxSeedCap) : SWARM_DEFAULTS.defaultSeedCap
     const swarmTickMs = Number.isSafeInteger(fileSwarmOptions?.tickMs) && fileSwarmOptions.tickMs > 0
         ? fileSwarmOptions.tickMs : SWARM_TICK_MS
+    const swarmHaveCoalesceMs = Number.isSafeInteger(fileSwarmOptions?.haveCoalesceMs) && fileSwarmOptions.haveCoalesceMs >= 0
+        ? fileSwarmOptions.haveCoalesceMs : SWARM_HAVE_COALESCE_MS
     const swarmNoPeerTimeoutMs = Number.isSafeInteger(fileSwarmOptions?.noPeerTimeoutMs) && fileSwarmOptions.noPeerTimeoutMs > 0
         ? fileSwarmOptions.noPeerTimeoutMs : SWARM_NO_PEER_TIMEOUT_MS
     const swarmMaxEntries = Number.isSafeInteger(fileSwarmOptions?.maxSwarms) && fileSwarmOptions.maxSwarms > 0
@@ -426,8 +436,71 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         return count
     }
 
-    function canStart(peerId) {
-        return active.size < MAX_ACTIVE_TRANSFERS && countForPeer(active.values(), peerId) < MAX_ACTIVE_PER_PEER
+    function canStart(direction, peerId) {
+        let total = 0
+        let forPeer = 0
+        for (const item of active.values()) {
+            if (item.direction !== direction) continue
+            total++
+            if (item.peerId === peerId) forPeer++
+        }
+        const maxTotal = direction === 'send' ? MAX_ACTIVE_SENDS : MAX_ACTIVE_RECEIVES
+        const maxPerPeer = direction === 'send' ? MAX_ACTIVE_SEND_PER_PEER : MAX_ACTIVE_RECEIVE_PER_PEER
+        return total < maxTotal && forPeer < maxPerPeer
+    }
+
+    function drainReceiveQueue() {
+        if (stopping || receiveQueue.length === 0) return
+        for (let i = 0; i < receiveQueue.length;) {
+            const offerId = receiveQueue[i]
+            const offer = received.get(offerId)
+            if (!offer || offer.state !== 'queued') {
+                receiveQueue.splice(i, 1)
+                continue
+            }
+            if (!canStart('receive', offer.peerId)) {
+                i++
+                continue
+            }
+            receiveQueue.splice(i, 1)
+            startReceive(offer)
+        }
+    }
+
+    function drainSendQueue() {
+        if (stopping || sendQueue.length === 0) return
+        for (let i = 0; i < sendQueue.length;) {
+            const entry = sendQueue[i]
+            if (!canStart('send', entry.peerId)) {
+                i++
+                continue
+            }
+            sendQueue.splice(i, 1)
+            entry.wake()
+        }
+    }
+
+    function wakeSendQueue(predicate) {
+        for (let i = 0; i < sendQueue.length;) {
+            const entry = sendQueue[i]
+            if (!predicate(entry)) {
+                i++
+                continue
+            }
+            sendQueue.splice(i, 1)
+            entry.wake()
+        }
+    }
+
+    async function waitChatReady(peerId, shouldStop, maxMs) {
+        if (!chatPressure(peerId)) return
+        const deadline = Date.now() + maxMs
+        while (!stopping && !shouldStop() && chatPressure(peerId) && Date.now() < deadline) {
+            await new Promise(resolve => {
+                const timer = setTimeout(resolve, 25)
+                timer.unref?.()
+            })
+        }
     }
 
     function pruneOffers() {
@@ -910,15 +983,39 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         const validAsk = Number.isSafeInteger(asked) && asked >= 0 && asked <= (offer?.size ?? 0) &&
             (asked === 0 || (typeof request.prefix === 'string' && SHA_RE.test(request.prefix)))
         if (stopping || !isPeerOpen(peerId) || !offer || offer.expiresAt <= Date.now() || !offer.targets.has(peerId) ||
-            offer.started.has(peerId) || !validAsk || !consumeRetryGrant(offer, peerId)) {
+            offer.started.has(peerId) || !validAsk) {
             abortStream(stream, 'File request refused')
             return
         }
-        if (!canStart(peerId)) {
-            offer.targets.delete(peerId)
-            markFailedOffer(offer, peerId)
-            abortStream(stream, 'Too many active file transfers')
-            events.emit('file-failed', { offerId, peerId, direction: 'send', reason: 'too many active file transfers' })
+        if (!canStart('send', peerId)) {
+            if (countForPeer(sendQueue, peerId) >= MAX_QUEUED_SENDS_PER_PEER) {
+                offer.targets.delete(peerId)
+                markFailedOffer(offer, peerId)
+                abortStream(stream, 'Too many active file transfers')
+                events.emit('file-failed', { offerId, peerId, direction: 'send', reason: 'too many active file transfers' })
+                return
+            }
+            const waiter = Promise.withResolvers()
+            const queued = { t, peerId, offerId, wake: waiter.resolve }
+            sendQueue.push(queued)
+            const onClose = () => waiter.resolve()
+            stream.addEventListener?.('close', onClose, { once: true })
+            try {
+                await waiter.promise
+            } finally {
+                stream.removeEventListener?.('close', onClose)
+                const idx = sendQueue.indexOf(queued)
+                if (idx >= 0) sendQueue.splice(idx, 1)
+            }
+            if (stopping || !isPeerOpen(peerId) || t.selfCancel || stream.status === 'reset' ||
+                stream.status === 'aborted' || stream.status === 'closed' || !offer.targets.has(peerId) ||
+                offer.started.has(peerId) || offer.expiresAt <= Date.now() || !canStart('send', peerId)) {
+                abortStream(stream, 'File request refused')
+                return
+            }
+        }
+        if (!consumeRetryGrant(offer, peerId)) {
+            abortStream(stream, 'File request refused')
             return
         }
         offer.started.add(peerId)
@@ -954,7 +1051,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             const readStream = t.offset < offer.size ? original.createReadStream({ highWaterMark: CHUNK_SIZE,
                 start: t.offset, end: offer.size - 1 }) : null
             t.readStream = readStream
-            const chunks = fileChunks(readStream, t.window, p)
+            const waitReady = () => waitChatReady(peerId, () => t.selfCancel || t.idleExpired || stopping ||
+                stream.status === 'reset' || stream.status === 'aborted' || stream.status === 'closed', Math.min(fileIdleTimeout, 5000))
+            const chunks = fileChunks(readStream, t.window, p, waitReady)
             // A 1.1.0 sender puts the accepted offset in one line before the file bytes: the asked offset, or 0.
             await stream.sink(resumable ? (async function* () {
                 yield Buffer.from(JSON.stringify({ offset: t.offset }) + '\n')
@@ -979,6 +1078,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             p.end()
             events.emit('file-done', { offerId, peerId, direction: 'send', name: offer.name, size: offer.size, confirmed: !!t.receipt,
                 ...(t.offset ? { offset: t.offset, sent: t.offeredBytes } : {}) })
+            drainSendQueue()
         } catch (err) {
             t.readStream?.destroy()
             abortStream(stream, 'Transfer ended')
@@ -1005,6 +1105,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 if (offer.targets.has(peerId)) markFailedOffer(offer, peerId, resumable ? { pause: true, device: t.device } : {})
                 events.emit('file-failed', { offerId, peerId, direction: 'send', reason: t.idleExpired ? 'transfer stalled' : shortReason(err) })
             }
+            drainSendQueue()
         } finally {
             clearTimeout(idle)
             await original?.close().catch(() => {})
@@ -1086,7 +1187,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             position = base
             t.remaining = BigInt(offer.size - base)
             await checkDownloadSpace()
-            const connection = libp2p.getConnections().find(c => c.remotePeer.toString() === peerId && c.status === 'open')
+            const connection = openPeerConnection(peerId)
             if (!connection) throw new TransferFailure('peer left')
             if (!fh) {
                 fh = await fsp.open(temp, 'wx', 0o600)
@@ -1181,6 +1282,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             events.emit('file-done', { offerId, peerId, direction: 'receive', name: offer.name, size: offer.size, path: finalPath,
                 ...(offer.attachmentId ? { attachmentId: offer.attachmentId, sha256: offer.sha256 } : {}),
                 ...(base ? { offset: base } : {}), ...linked })
+            drainReceiveQueue()
         } catch (err) {
             clearTimeout(idle)
             abortStream(t.stream, 'Transfer ended')
@@ -1207,6 +1309,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 sendLine(peerId, { type: 'file-receive-failed', offerId })
                 failReceive(offer, t.disconnected ? 'peer left' : t.idleExpired ? 'transfer stalled' : shortReason(err))
             }
+            drainReceiveQueue()
         }
     }
 
@@ -1228,7 +1331,11 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         cancelSignals.delete(`${offerId}|${peerId}`)
         active.delete(t.key)
         received.delete(offerId)
-        if (!kept) return failReceive(offer, 'the paused part is over the storage budget')
+        if (!kept) {
+            failReceive(offer, 'the paused part is over the storage budget')
+            drainReceiveQueue()
+            return
+        }
         const partial = store.snapshot().find(item => item.key === partialKey(offer.sha256, offer.size))
         if (offer.retry) {
             if (retryable.size >= MAX_RETRYABLE_OFFERS) forgetRetry(retryable.keys().next().value)
@@ -1239,10 +1346,14 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         events.emit('file-paused', { offerId, peerId, direction: 'receive', bytes: position, size: offer.size,
             key: partialKey(offer.sha256, offer.size), expiresAt: partial?.expiresAt ?? null, resumable: offer.retry,
             ...(offer.resumeOf ? { resumeOf: offer.resumeOf } : {}) })
+        drainReceiveQueue()
     }
 
     function openPeerConnection(peerId) {
-        return libp2p?.getConnections().find(c => c.remotePeer.toString() === peerId && c.status === 'open') ?? null
+        const preferred = connectionFor?.(peerId)
+        if (preferred && preferred.status === 'open') return preferred
+        const open = libp2p?.getConnections().filter(c => c.remotePeer.toString() === peerId && c.status === 'open') ?? []
+        return open.find(c => !c.remoteAddr?.toString().includes('/p2p-circuit')) ?? open[0] ?? null
     }
 
     async function closeEntryFh(entry, fh) {
@@ -1368,6 +1479,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         let tempCreated = false
         let entry = null
         let tickTimer = null
+        let haveTimer = null
+        let announcedFirst = false
+        const pendingHave = new Set()
         const abortCtrl = new AbortController()
         const done = Promise.withResolvers()
         done.promise.catch(() => {})
@@ -1450,6 +1564,35 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             pruneSwarms()
 
             const swarmPeers = () => openPeers().filter(p => p !== selfId && isSwarmCapable(p))
+            function flushSwarmHave(force = false) {
+                clearTimeout(haveTimer)
+                haveTimer = null
+                if (pendingHave.size === 0 || halted()) return
+                const indices = [...pendingHave]
+                const peers = swarmPeers()
+                let deferred = false
+                let bitfieldB64 = null
+                for (const p of peers) {
+                    if (!force && chatPressure(p)) {
+                        deferred = true
+                        continue
+                    }
+                    if (indices.length === 1) {
+                        sendLine(p, { type: 'file-swarm-have', sha256, index: indices[0] })
+                    } else {
+                        bitfieldB64 ??= Buffer.from(swarm.haveBitfield()).toString('base64')
+                        sendLine(p, { type: 'file-swarm-bitfield', sha256, bitfield: bitfieldB64 })
+                    }
+                }
+                if (deferred) {
+                    if (!haveTimer && !halted()) {
+                        haveTimer = setTimeout(() => flushSwarmHave(false), swarmHaveCoalesceMs)
+                        haveTimer.unref?.()
+                    }
+                    return
+                }
+                pendingHave.clear()
+            }
             for (const p of swarmPeers()) {
                 if (p !== peerId) sendLine(p, { type: 'file-swarm-query', sha256 })
             }
@@ -1490,13 +1633,21 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                         t.remaining -= BigInt(result.data.byteLength)
                         seederBytes.set(remotePeerId, (seederBytes.get(remotePeerId) ?? 0) + result.data.byteLength)
                         emitSwarmProgress()
-                        for (const p of swarmPeers()) {
-                            sendLine(p, { type: 'file-swarm-have', sha256, index })
+                        pendingHave.add(index)
+                        if (!announcedFirst) {
+                            announcedFirst = true
+                            flushSwarmHave(false)
+                        } else if (swarmHaveCoalesceMs === 0) {
+                            flushSwarmHave(false)
+                        } else if (!haveTimer) {
+                            haveTimer = setTimeout(() => flushSwarmHave(false), swarmHaveCoalesceMs)
+                            haveTimer.unref?.()
                         }
                     }
-                    if (swarm.complete()) {
+                    if (swarm.complete() && receivedBytes === size) {
+                        flushSwarmHave(true)
                         done.resolve()
-                    } else {
+                    } else if (!swarm.complete()) {
                         schedulePump()
                     }
                 } catch (err) {
@@ -1565,6 +1716,8 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             await done.promise
             clearInterval(tickTimer)
             tickTimer = null
+            clearTimeout(haveTimer)
+            haveTimer = null
 
             if (halted()) throw new Error('cancelled')
             const fullHash = await hashPrefix(fh, size)
@@ -1602,8 +1755,10 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 ...(offer.attachmentId ? { attachmentId: offer.attachmentId, sha256 } : {}),
                 swarmed: true
             })
+            drainReceiveQueue()
         } catch (err) {
             clearInterval(tickTimer)
+            clearTimeout(haveTimer)
             abortCtrl.abort()
             await Promise.allSettled([...inFlightTasks])
             if (entry && swarms.get(sha256) === entry && entry.role === 'leech') {
@@ -1624,21 +1779,12 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 if (isPeerOpen(peerId)) sendLine(peerId, { type: 'file-receive-failed', offerId })
                 failReceive(offer, shortReason(err))
             }
+            drainReceiveQueue()
         }
     }
 
-    function acceptFile(offerId) {
-        if (typeof downloadDir !== 'string' || downloadDir === '') throw new Error('No download folder is set')
-        const offer = received.get(offerId)
-        if (!offer || offer.state !== 'offered' || stopping || offer.expiresAt <= Date.now()) return false
-        if (!canStart(offer.peerId)) {
-            received.delete(offerId)
-            queueMicrotask(() => {
-                sendLine(offer.peerId, { type: 'file-receive-failed', offerId })
-                failReceive(offer, 'too many active file transfers')
-            })
-            return true
-        }
+    function startReceive(offer) {
+        const { offerId } = offer
         offer.state = 'active'
         const useSwarm = Boolean(
             fileSwarm &&
@@ -1654,6 +1800,18 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             stream: null, selfCancel: false, remaining: BigInt(offer.size), swarm: useSwarm }
         active.set(t.key, t)
         t.promise = (useSwarm ? receiveSwarm(offer, t) : receive(offer, t)).catch(() => {})
+    }
+
+    function acceptFile(offerId) {
+        if (typeof downloadDir !== 'string' || downloadDir === '') throw new Error('No download folder is set')
+        const offer = received.get(offerId)
+        if (!offer || offer.state !== 'offered' || stopping || offer.expiresAt <= Date.now()) return false
+        if (!canStart('receive', offer.peerId)) {
+            offer.state = 'queued'
+            receiveQueue.push(offerId)
+            return true
+        }
+        startReceive(offer)
         return true
     }
 
@@ -1711,6 +1869,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             own.targets.delete(peerId)
             consumeRetryGrant(own, peerId)
             sendLine(peerId, { type: 'file-cancel', offerId })
+            wakeSendQueue(entry => entry.offerId === offerId && entry.peerId === peerId)
             if (t) {
                 t.selfCancel = true
                 interruptTransfer(t, 'Transfer cancelled')
@@ -1721,6 +1880,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         }
         if (own) {
             ownOffers.delete(offerId)
+            wakeSendQueue(entry => entry.offerId === offerId)
             for (const peerId of own.targets) {
                 consumeRetryGrant(own, peerId)
                 const t = active.get(`send|${offerId}|${peerId}`)
@@ -1738,6 +1898,15 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         const offer = received.get(offerId)
         if (!offer) return false
         if (offer.state === 'offered') return refuseFile(offerId)
+        if (offer.state === 'queued') {
+            const idx = receiveQueue.indexOf(offerId)
+            if (idx >= 0) receiveQueue.splice(idx, 1)
+            received.delete(offerId)
+            sendLine(offer.peerId, { type: 'file-cancel', offerId })
+            events.emit('file-cancelled', { offerId, peerId: offer.peerId, direction: 'receive', by: 'self',
+                ...(offer.resumeOf ? { resumeOf: offer.resumeOf } : {}) })
+            return true
+        }
         const t = active.get(`receive|${offerId}|${offer.peerId}`)
         if (!t || t.finalizing) return false
         t.selfCancel = true
@@ -1845,6 +2014,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             // A pause before the stream opened. As for a lost peer, the leg fails and stays open to a retry.
             const own = ownOffers.get(offerId)
             if (own && !own.started.has(peerId) && own.targets.delete(peerId)) {
+                wakeSendQueue(entry => entry.offerId === offerId && entry.peerId === peerId)
                 markFailedOffer(own, peerId, { pause: true })
                 events.emit('file-paused', { offerId, peerId, direction: 'send', bytes: 0, size: own.size })
             }
@@ -1890,12 +2060,15 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             if (own && own.targets.has(peerId) && !own.started.has(peerId)) {
                 own.targets.delete(peerId)
                 consumeRetryGrant(own, peerId)
+                wakeSendQueue(entry => entry.offerId === offerId && entry.peerId === peerId)
                 events.emit('file-cancelled', { offerId, peerId, direction: 'send', by: 'peer' })
                 return
             }
             const offer = received.get(offerId)
             if (!offer || offer.peerId !== peerId) return
-            if (offer.state === 'offered') {
+            if (offer.state === 'offered' || offer.state === 'queued') {
+                const idx = receiveQueue.indexOf(offerId)
+                if (idx >= 0) receiveQueue.splice(idx, 1)
                 received.delete(offerId)
                 events.emit('file-cancelled', { offerId, peerId, direction: 'receive', by: 'peer' })
                 return
@@ -1916,6 +2089,11 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         }
         for (const request of requests) if (request.peerId === peerId) abortStream(request.stream, 'peer left')
         for (const request of swarmStreams) if (request.peerId === peerId) abortStream(request.stream, 'peer left')
+        wakeSendQueue(entry => {
+            if (entry.peerId !== peerId) return false
+            abortStream(entry.t.stream, 'peer left')
+            return true
+        })
         for (const t of active.values()) {
             if (t.peerId !== peerId || t.finalizing) continue
             if (t.direction === 'receive') {
@@ -1925,7 +2103,9 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             } else interruptTransfer(t, 'peer left before confirming delivery')
         }
         for (const offer of [...received.values()]) {
-            if (offer.peerId === peerId && offer.state === 'offered') {
+            if (offer.peerId === peerId && (offer.state === 'offered' || offer.state === 'queued')) {
+                const idx = receiveQueue.indexOf(offer.offerId)
+                if (idx >= 0) receiveQueue.splice(idx, 1)
                 received.delete(offer.offerId)
                 failReceive(offer, 'peer left')
             }
@@ -1952,6 +2132,17 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                     bytes: Math.min(uploaded, own.size),
                     size: own.size
                 })
+            }
+        }
+    }
+
+    async function* chunkedSwarm(buffers, peerId, stream) {
+        const stopped = () => stopping || stream.status === 'reset' || stream.status === 'aborted' || stream.status === 'closed'
+        for (const buf of buffers) {
+            for (let offset = 0; offset < buf.byteLength; offset += CHUNK_SIZE) {
+                await waitChatReady(peerId, stopped, 2000)
+                if (stopped()) return
+                yield buf.subarray(offset, Math.min(offset + CHUNK_SIZE, buf.byteLength))
             }
         }
     }
@@ -2013,7 +2204,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                 bitfield: Buffer.from(entry.swarm.haveBitfield()).toString('base64')
             }
             entry.lastActiveAt = swarmNow()
-            await writeSwarmResponse(stream, [Buffer.from(JSON.stringify(payload) + '\n')], fileIdleTimeout)
+            await writeSwarmResponse(stream, chunkedSwarm([Buffer.from(JSON.stringify(payload) + '\n')], peerId, stream), fileIdleTimeout)
             noteSwarmSendProgress(sha256, peerId)
             return
         }
@@ -2051,7 +2242,7 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
                     buf = await readAt(fh, length, start)
                 }
                 const header = Buffer.from(JSON.stringify({ ok: true, index, length }) + '\n')
-                await writeSwarmResponse(stream, [header, buf], fileIdleTimeout)
+                await writeSwarmResponse(stream, chunkedSwarm([header, buf], peerId, stream), fileIdleTimeout)
                 entry.lastActiveAt = swarmNow()
                 entry.uploadedTo.set(peerId, (entry.uploadedTo.get(peerId) ?? 0) + length)
                 noteSwarmSendProgress(sha256, peerId)
@@ -2112,6 +2303,17 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
             abortStream(request.stream, 'Node stopped')
             waits.push(request.promise)
         }
+        for (const offerId of receiveQueue.splice(0)) {
+            const offer = received.get(offerId)
+            if (!offer) continue
+            received.delete(offerId)
+            sendLine(offer.peerId, { type: 'file-cancel', offerId })
+        }
+        wakeSendQueue(entry => {
+            abortStream(entry.t.stream, 'Node stopped')
+            waits.push(entry.t.promise)
+            return true
+        })
         for (const t of active.values()) {
             if (!t.finalizing) {
                 // P7c: the part of a resumed receive stays (P7a). The sender keeps its grant as for a Pause.
@@ -2132,5 +2334,5 @@ export function createFileTransfer({ libp2p, selfId = null, events, sendTo, open
         registerSwarmSeed, unregisterSwarmSeed, setSwarmSeeding, setSwarmSeedCap, swarmStatus,
         swarmEnabled: () => Boolean(fileSwarm),
         // P9C: the number of transfers that move data now (an update restart asks first).
-        activeCount: () => active.size }
+        activeCount: () => active.size + swarmStreams.size }
 }

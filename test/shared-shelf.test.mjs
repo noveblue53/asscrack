@@ -119,3 +119,30 @@ test('a Shared grant is bound to the requested peer and exact file before automa
     assert.equal(shelf.download('a', descriptor.id), false)
     shelf.stop()
 })
+
+test('Shared queues a second download from the same peer until the first completes', async () => {
+    const sent = []
+    const events = new EventEmitter()
+    const sessions = new Map([['a', { send(line) { sent.push(JSON.parse(line)); return true } }]])
+    const shelf = createSharedShelf({ self: 'b', name: 'Laptop', peerName: id => id, sessions, files: {}, events })
+    const frame = (peer, op, data) => shelf.handle(peer, sessions.get(peer), { v: 1, op, ...data })
+    const first = { id: randomUUID(), name: 'one.bin', size: 4, sha256: '1'.repeat(64), available: true }
+    const second = { id: randomUUID(), name: 'two.bin', size: 4, sha256: '2'.repeat(64), available: true }
+    await frame('a', 'hello')
+    await frame('a', 'list', { items: [first, second] })
+    sent.length = 0
+
+    assert.equal(shelf.download('a', first.id), true)
+    assert.equal(shelf.download('a', second.id), true)
+    const downloadMsgs = () => sent.filter(m => m.type === 'shelf' && m.op === 'download')
+    assert.equal(downloadMsgs().length, 1, 'only one shelf download request is on the wire at a time')
+    assert.equal(downloadMsgs()[0].id, first.id)
+
+    const offer1 = randomUUID()
+    await frame('a', 'grant', { id: first.id, token: downloadMsgs()[0].token, offerId: offer1 })
+    events.emit('file-done', { direction: 'receive', offerId: offer1, peerId: 'a' })
+
+    assert.equal(downloadMsgs().length, 2, 'second queued shelf download starts automatically after first finishes')
+    assert.equal(downloadMsgs()[1].id, second.id)
+    shelf.stop()
+})

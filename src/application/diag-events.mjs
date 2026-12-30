@@ -64,7 +64,10 @@ export function projectNodeEvent(type, data, selfId = null) {
                 return ['session', { state: 'open', peer: d.peer, route: d.type, dir: d.dir, relay: d.relay,
                     ...addrClass(d.addr), sid: d.sid, peerSid: d.peerSid }];
             }
-            if (d.state === 'closed') return ['session', { state: 'closed', peer: d.peer, route: d.type, secs: d.secs, sid: d.sid }];
+            if (d.state === 'closed') {
+                return ['session', { state: 'closed', peer: d.peer, route: d.type, secs: d.secs, sid: d.sid,
+                    reason: reasonCode(d.reason) }];
+            }
             return null;
         }
         case 'dial-failed':
