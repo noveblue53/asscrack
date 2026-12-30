@@ -283,7 +283,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         peerDiscovery: discovery ? [mdns({ serviceTag: keyedServiceTag(room, key), ...(discoveryInterval !== undefined ? { interval: discoveryInterval } : {}) })] : [],
         // The peer:discovery handler opens chat connections; no automatic dials.
         connectionManager: { minConnections: 0, maxConnections: 64 },
-        streamMuxers: [yamux()],
+        // Cap per-stream receive window at 2 MiB (below AbstractMessageStream's 4 MiB pause buffer limit).
+        streamMuxers: [yamux({ maxStreamWindowSize: 2 * 1024 * 1024 })],
         connectionEncrypters: [noise()]
     })
     if (name !== undefined && typeof name !== 'string') throw new TypeError('name must be a string')
@@ -1193,6 +1194,14 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         sendTo: (peerId, message) => filePeerAllowed(peerId) && sessions.get(peerId).send(JSON.stringify(message)),
         openPeers: () => [...sessions.keys()].filter(filePeerAllowed),
         isPeerOpen: filePeerAllowed,
+        connectionFor: peerId => {
+            const conn = sessionConns.get(peerId)
+            return conn?.status === 'open' ? conn : null
+        },
+        chatPressure: peerId => {
+            const stats = sessions.get(peerId)?.queueStats?.()
+            return Boolean(stats && (stats.queuedItems >= Math.floor(stats.maxItems / 4) || stats.queuedBytes >= Math.floor(stats.maxBytes / 4)))
+        },
         peerNames: () => Object.fromEntries([...names].filter(([peerId]) => sessions.has(peerId))),
         downloadDir, scratchDir, fileAckTimeout, partials,
         fileSwarm, fileSwarmOptions, isSwarmCapable,
@@ -1827,7 +1836,8 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
         }
         emitTopology()
         checkFullNode(peerId)
-        session.done.catch(() => {}).finally(async () => {
+        let closeError = null
+        session.done.catch(err => { closeError = err }).finally(async () => {
             const secs = Math.round((Date.now() - sessionStart) / 100) / 10
             whispers.closed(peerId, session)
             endedSessions.add(session)
@@ -1837,8 +1847,23 @@ export async function createAsscrackNode({ room, listen, port = 0, discovery = t
                 console.info(connText('conn replaced', { peer: peerId, type: connType, secs }))
                 return
             }
-            console.info(connText('conn closed', { peer: peerId, type: connType, secs }))
-            events.emit('connection', { state: 'closed', peer: peerId, type: connType, secs, sid: info?.sid })
+            const closeMsg = String(closeError?.message ?? '')
+            const closeReason = !closeError ? undefined
+                : /send queue exceeded/i.test(closeMsg) ? 'chat-queue-overflow'
+                : /Chat connection closed/i.test(closeMsg) ? 'local-close'
+                : closeError?.name === 'StreamResetError' || /reset/i.test(closeMsg) ? 'stream-reset'
+                : closeError?.name === 'AbortError' || /abort/i.test(closeMsg) ? 'stream-aborted'
+                : 'stream-error'
+            const closeFields = { peer: peerId, type: connType }
+            if (closeReason) closeFields.reason = closeReason
+            if (closeReason === 'chat-queue-overflow') {
+                const stats = session.queueStats?.()
+                if (stats) closeFields.queue = `${stats.queuedItems}/${stats.queuedBytes}`
+            }
+            closeFields.secs = secs
+            console.info(connText('conn closed', closeFields))
+            events.emit('connection', { state: 'closed', peer: peerId, type: connType, secs, sid: info?.sid,
+                ...(closeReason ? { reason: closeReason } : {}) })
             if (sessions.get(peerId) === session) {
                 sessions.delete(peerId)
                 memberPeers.delete(peerId)

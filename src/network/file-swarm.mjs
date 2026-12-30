@@ -233,8 +233,8 @@ export function createFileSwarm({
     const peers = new Map()
     // pieceIndex -> { peerId: string, requestedAt: number }
     const inFlightPieces = new Map()
-    // peerId -> active upload slot
-    const activeSeeds = new Set()
+    // peerId -> active upload stream count (refcounted because a leecher opens up to maxInFlightPerPeer streams)
+    const activeSeeds = new Map()
 
     function validRemotePeerId(peerId) {
         return typeof peerId === 'string' && peerId.length > 0 && peerId !== selfPeerId
@@ -432,12 +432,16 @@ export function createFileSwarm({
 
     function reserveSeed(peerId) {
         if (!canServe(peerId)) return false
-        activeSeeds.add(peerId)
+        activeSeeds.set(peerId, (activeSeeds.get(peerId) ?? 0) + 1)
         return true
     }
 
     function releaseSeed(peerId) {
-        return activeSeeds.delete(peerId)
+        const count = activeSeeds.get(peerId)
+        if (!count) return false
+        if (count <= 1) activeSeeds.delete(peerId)
+        else activeSeeds.set(peerId, count - 1)
+        return true
     }
 
     function setSeedingEnabled(enabled) {
@@ -487,7 +491,7 @@ export function createFileSwarm({
             seedingEnabled: currentSeedingEnabled,
             seedCap: currentSeedCap,
             activeSeeds: activeSeeds.size,
-            activeSeedPeers: [...activeSeeds]
+            activeSeedPeers: [...activeSeeds.keys()]
         }
     }
 

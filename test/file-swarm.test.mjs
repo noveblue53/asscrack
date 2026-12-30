@@ -321,3 +321,40 @@ test('releaseRequest frees in-flight piece immediately without penalizing peer',
     assert.deepEqual(swarm.nextRequests('p2', 1), [0])
     assert.equal(swarm.progress().peers.find(p => p.peerId === 'p1').badPieces, 0)
 })
+
+test('activeSeeds refcounts concurrent piece streams per peer before freeing the seed slot', async () => {
+    const pieceSize = 64
+    const { data, sha256 } = makeFile(pieceSize * 4, 37)
+    const pieceHashes = await hashPieces(data, pieceSize)
+    const swarm = createFileSwarm({
+        sha256,
+        size: data.byteLength,
+        pieceSize,
+        pieceHashes,
+        selfPeerId: 'self',
+        seedCap: 2,
+        have: [0, 1, 2, 3]
+    })
+
+    // p1 opens 3 concurrent piece streams; p2 opens 1 (cap of 2 peers is now full).
+    assert.equal(swarm.reserveSeed('p1'), true)
+    assert.equal(swarm.reserveSeed('p1'), true)
+    assert.equal(swarm.reserveSeed('p1'), true)
+    assert.equal(swarm.reserveSeed('p2'), true)
+    assert.equal(swarm.canServe('p3'), false)
+    assert.equal(swarm.progress().activeSeeds, 2)
+
+    // Releasing the first two streams for p1 must keep p1's seed slot reserved.
+    assert.equal(swarm.releaseSeed('p1'), true)
+    assert.equal(swarm.progress().activeSeeds, 2)
+    assert.equal(swarm.canServe('p3'), false)
+    assert.equal(swarm.releaseSeed('p1'), true)
+    assert.equal(swarm.progress().activeSeeds, 2)
+    assert.equal(swarm.canServe('p3'), false)
+
+    // Only the third release frees p1's slot.
+    assert.equal(swarm.releaseSeed('p1'), true)
+    assert.equal(swarm.progress().activeSeeds, 1)
+    assert.equal(swarm.canServe('p3'), true)
+    assert.equal(swarm.releaseSeed('p1'), false)
+})

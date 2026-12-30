@@ -103,3 +103,34 @@ test('127.0.0.1 friend journal: a start, the session, a bye, the statuses and th
         }
     }
 });
+
+test('friend journal throttles repeated identical dial-failed events until networkChanged', async t => {
+    const A = makeProfile(t, 'a'), B = makeProfile(t, 'b');
+    t.after(() => { A.rooms.close(); B.rooms.close(); });
+    const { roomA, roomB } = await protectedRoomPair(t, A, B, ['Ann', 'Ben']);
+    const port = randomBasePort();
+    const linksA = await startLinks(t, A, { basePort: port, nodeOptions: { allowPrivateFullNode: true } });
+    const linksB = await startLinks(t, B, { basePort: port + 50, nodeOptions: { allowPrivateFullNode: true } });
+    const tries = [];
+    linksA.events.on('journal', e => { if (e.event === 'try' && e.result === 'failed') tries.push(e); });
+    linksA.attachRoom(roomA);
+    linksB.attachRoom(roomB);
+    const { friendA } = await befriend(linksA, linksB, roomA, roomB);
+    await waitFor(() => linksA.friend(friendA).status === 'online', 'online');
+    linksA.attachRoom(null);
+    linksB.attachRoom(null);
+    await Promise.all([roomA.stop(), roomB.stop()]);
+    await linksB.stop();
+    await waitFor(() => linksA.friend(friendA).status === 'offline', 'offline');
+
+    const node = linksA.nodeOf(friendA);
+    const sample = { peer: PEER, via: 'full-node', reason: 'refused', code: 'ECONNREFUSED', addr: '/ip4/203.0.113.7/tcp/47201', ms: 10 };
+    tries.length = 0;
+    node.events.emit('dial-failed', sample);
+    node.events.emit('dial-failed', sample);
+    node.events.emit('dial-failed', sample);
+    assert.equal(tries.length, 1, 'identical failed tries are suppressed during the quiet window');
+    linksA.networkChanged('changed');
+    node.events.emit('dial-failed', sample);
+    assert.equal(tries.length, 2, 'networkChanged resets the quiet window');
+});

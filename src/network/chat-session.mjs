@@ -22,8 +22,10 @@ export function createChatSession(stream, { onMessage }) {
         if (closed) return false
         if (queuedBytes + bytes > MAX_QUEUED_BYTES || queuedItems >= MAX_QUEUED_ITEMS ||
             (replay && queuedReplays >= MAX_QUEUED_REPLAYS)) {
+            const items = queuedItems
+            const totalBytes = queuedBytes
             end()
-            stream.abort(new Error('Chat send queue exceeded its budget'))
+            stream.abort(new Error(`Chat send queue exceeded its budget (items=${items}, bytes=${totalBytes})`))
             return false
         }
         queuedBytes += bytes
@@ -124,6 +126,15 @@ export function createChatSession(stream, { onMessage }) {
         },
         sendReplay(lines) {
             return enqueue(lines, 0, true)
+        },
+        queueStats() {
+            return {
+                queuedBytes,
+                queuedItems,
+                queuedReplays,
+                maxBytes: MAX_QUEUED_BYTES,
+                maxItems: MAX_QUEUED_ITEMS
+            }
         }
     }
 }

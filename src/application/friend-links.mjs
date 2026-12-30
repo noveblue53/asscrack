@@ -62,6 +62,7 @@ const MAX_NODES = 16;
 const MAX_ADDRS = 16;
 // easy-join: the codes of the shown invite lines of one friend (line ID -> code), for Join.
 const MAX_KEPT_INVITES = 64;
+const TRY_LOG_QUIET_MS = 10 * 60 * 1000;
 
 const errText = err => err?.message ?? String(err);
 
@@ -149,6 +150,17 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
         if (events.listenerCount('journal') === 0) return;
         const base = entry ? { deviceId: entry.row.deviceId, peer: entry.peerId ?? entry.lastPeer ?? undefined, node: entry.node?.peerId } : {};
         events.emit('journal', { ...base, ...fields, event });
+    }
+    function reportTry(entry, fields) {
+        if (fields.result === 'failed') {
+            const key = `${fields.via ?? ''} ${fields.peer ?? ''} ${fields.addr ?? ''} ${fields.reason ?? ''}`;
+            const t = now();
+            const last = entry.trySeen.get(key);
+            if (last !== undefined && t - last < TRY_LOG_QUIET_MS) return;
+            if (entry.trySeen.size > 64) entry.trySeen.clear();
+            entry.trySeen.set(key, t);
+        }
+        report('try', entry, fields);
     }
     // L1 (P10a): the addresses of a friend from a grant, a done line or an addrs line. Only TCP addresses with an IP: no
     // /dns* and no /unix. A LAN address is good (a friend on the same network). A loopback address only with the test
@@ -287,7 +299,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
         // 1.0.6: the diagnostics of the tries and sessions of this friend node, and the status of the Friends list.
         report('start', entry, { port: entry.port, count: (entry.row.addrs ?? []).reduce((n, x) => n + x.addrs.length, 0) });
         node.events.on('dial-failed', d => {
-            report('try', entry, { peer: d.peer, via: d.via, result: 'failed', reason: d.reason, error: d.code, addr: d.addr, ms: d.ms });
+            reportTry(entry, { peer: d.peer, via: d.via, result: 'failed', reason: d.reason, error: d.code, addr: d.addr, ms: d.ms });
             if (!sessionPeer(entry)) needAsk('failed');
         });
         node.events.on('dial-result', d => report('try', entry, { peer: d.peer, via: d.via, result: d.result, reason: d.reason,
@@ -330,6 +342,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             if (node.deviceOf(peerId) !== entry.row.deviceId || entry.peerId === peerId) return;
             entry.peerId = peerId;
             entry.lastPeer = peerId;
+            entry.trySeen.clear();
             entry.sessionAt = now();
             entry.row.lastSeen = now();
             save(entry.row.roomId, { lastSeen: entry.row.lastSeen });
@@ -640,6 +653,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
         entry.batch = null;
         entry.presence.stop();
         entry.askAddrs.clear();
+        entry.trySeen.clear();
         if (node) await node.stop().catch(err => log('WARN', `Friend node stop failed: ${errText(err)}`));
     }
 
@@ -681,7 +695,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             friendRoom: null, sentRoom: null, relay: null, knock: null,
             // 1.0.6: the status (friend-presence.mjs), the last session peer and its start, the addresses of refresh
             // answers that wait for a session (peer ID -> addresses), and the time of the last redial for an ask.
-            presence: null, lastPeer: null, sessionAt: null, askAddrs: new Map(), redialAt: null };
+            presence: null, lastPeer: null, sessionAt: null, askAddrs: new Map(), trySeen: new Map(), redialAt: null };
         entry.presence = createPresence({ now, setTimer, clearTimer,
             ...(graceMs ? { graceMs } : {}), ...(unreachableMs ? { unreachableMs } : {}),
             onChange: change => {
@@ -784,7 +798,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
         try {
             conn = await node.libp2p.dial(multiaddr(target), { force: true });
         } catch (err) {
-            report('try', entry, { peer: id, via, result: 'failed', reason: dialReason(err), error: dialErrorCode(err), addr,
+            reportTry(entry, { peer: id, via, result: 'failed', reason: dialReason(err), error: dialErrorCode(err), addr,
                 ms: now() - started });
             return;
         }
@@ -1115,6 +1129,7 @@ export function createFriendLinks({ createNode, hintFiles = null, nodeOptions = 
             for (const entry of friends.values()) {
                 if (!entry.node || entry.row.state === 'removed-you' || sessionPeer(entry)) continue;
                 count += 1;
+                entry.trySeen.clear();
                 entry.presence.network();
                 try { entry.node.refreshRoutes?.(); } catch (err) { log('WARN', `Friend redial failed: ${errText(err)}`); }
             }

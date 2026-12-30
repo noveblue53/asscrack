@@ -33,6 +33,7 @@ export function createSharedShelf({ self, name, peerName, sessions, files, event
     const publishers = new Map()
     const capable = new Set()
     const downloads = new Map()
+    const downloadQueue = []
     const granted = new Map()
     const uploads = new Map()
     const allowShelfControl = roomRateLimit(32, 128)
@@ -174,9 +175,52 @@ export function createSharedShelf({ self, name, peerName, sessions, files, event
         if (listChanged) changed()
     }
 
+    function hasActiveDownload(peer) {
+        for (const pending of downloads.values()) {
+            if (pending.peer === peer && !pending.queued) return true
+        }
+        return false
+    }
+
+    function startDownload(pending) {
+        const { peer, row, token } = pending
+        if (stopped || !row.available || !capable.has(peer)) {
+            finishDownload(token, 'failed', 'The source disconnected.')
+            return false
+        }
+        if (!send(peer, 'download', { id: row.descriptor.id, token, sha256: row.descriptor.sha256 })) {
+            finishDownload(token, 'failed', 'The source disconnected.')
+            return false
+        }
+        pending.queued = false
+        pending.timer = setTimeout(() => finishDownload(token, 'failed', 'The source did not respond.'), requestMs)
+        pending.timer.unref?.()
+        return true
+    }
+
+    function drainDownloads() {
+        if (stopped || downloadQueue.length === 0) return
+        for (let i = 0; i < downloadQueue.length;) {
+            const token = downloadQueue[i]
+            const pending = downloads.get(token)
+            if (!pending || !pending.queued) {
+                downloadQueue.splice(i, 1)
+                continue
+            }
+            if (hasActiveDownload(pending.peer)) {
+                i++
+                continue
+            }
+            downloadQueue.splice(i, 1)
+            startDownload(pending)
+        }
+    }
+
     function finishDownload(token, state, reason) {
         const pending = downloads.get(token)
         if (!pending) return
+        const idx = downloadQueue.indexOf(token)
+        if (idx >= 0) downloadQueue.splice(idx, 1)
         downloads.delete(token)
         granted.delete(pending.row.offerId)
         clearTimeout(pending.timer)
@@ -184,17 +228,23 @@ export function createSharedShelf({ self, name, peerName, sessions, files, event
         pending.row.reason = reason
         pending.row.swarmPeers = 0
         changed()
+        drainDownloads()
     }
 
     function download(peer, id) {
         const row = publishers.get(peer)?.rows.get(id)
         if (!row?.available || !capable.has(peer) || ['requesting', 'receiving', 'saved'].includes(row.state)) return false
         const token = randomUUID()
-        if (!send(peer, 'download', { id, token, sha256: row.descriptor.sha256 })) return false
-        const timer = setTimeout(() => finishDownload(token, 'failed', 'The source did not respond.'), requestMs)
-        timer.unref?.()
-        downloads.set(token, { peer, row, timer })
+        const queued = hasActiveDownload(peer)
+        const pending = { peer, row, token, timer: null, queued }
+        downloads.set(token, pending)
         Object.assign(row, { token, offerId: undefined, state: 'requesting', reason: undefined })
+        if (queued) {
+            downloadQueue.push(token)
+            changed()
+            return true
+        }
+        if (!startDownload(pending)) return false
         changed()
         return true
     }
@@ -203,8 +253,8 @@ export function createSharedShelf({ self, name, peerName, sessions, files, event
         if (!uuid(id) || !uuid(token)) return
         const source = own.get(id)
         const key = peer + '|' + id
-        if (!source || source.descriptor.sha256 !== sha256 || uploads.has(key) || uploads.size >= 8 ||
-            [...uploads.values()].filter(transfer => transfer.peer === peer).length >= 2) {
+        if (!source || source.descriptor.sha256 !== sha256 || uploads.has(key) || uploads.size >= 4 ||
+            [...uploads.values()].filter(transfer => transfer.peer === peer).length >= 1) {
             send(peer, 'unavailable', { token })
             return
         }
@@ -346,6 +396,7 @@ export function createSharedShelf({ self, name, peerName, sessions, files, event
         },
         stop() {
             stopped = true
+            downloadQueue.length = 0
             for (const pending of downloads.values()) clearTimeout(pending.timer)
             for (const upload of uploads.values()) clearTimeout(upload.timer)
             downloads.clear(); granted.clear(); uploads.clear(); own.clear(); capable.clear(); publishers.clear()
