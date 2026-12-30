@@ -9,6 +9,10 @@ Each result has one of these labels:
 
 ## Unreleased
 
+## 1.0.21 (2026-12-30): File transfer stability, queueing, and relay backpressure
+
+Release 1.0.21 is the twenty-first update of 1.0.0.
+
 - **File transfer connection stability, queueing, and diagnostics** (`src/network/chat-session.mjs`, `src/network/file-transfer.mjs`, `src/network/file-swarm.mjs`, `src/network/shared-shelf.mjs`, `src/network/libp2p-relay-fix.mjs`, `src/network/node.mjs`, `src/application/diag-events.mjs`, `src/application/journal.mjs`, `src/application/friend-links.mjs`, `test/chat-session.test.mjs`, `test/file-budgets.test.mjs`, `test/file-swarm.test.mjs`, `test/shared-shelf.test.mjs`, `test/relay-resource.test.mjs`, `test/connection-log.test.mjs`, `test/friend-journal.test.mjs`):
   - Coalesced swarm `file-swarm-have` announcements into `file-swarm-bitfield` updates, exposed `chat-session` queue depth (`queueStats()`), paused bulk sends at 25% of the chat queue budget, and logged `session.done` close/abort reasons in `conn closed` and the diagnostics journal.
   - Decoupled send and receive concurrency (`1` per peer per direction, `4` total per direction), queued extra accepted receives and Shared Shelf downloads per peer instead of failing them, and serialized extra inbound file requests on the sender side.
